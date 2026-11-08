@@ -47,6 +47,14 @@ class MainActivity : ComponentActivity() {
 
         cameraGranted = ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) ==
             PackageManager.PERMISSION_GRANTED
+
+        // MIUI keeps the listener in the enabled list but sometimes never binds
+        // it after a reinstall. Asking for a rebind is harmless when it is bound.
+        runCatching {
+            android.service.notification.NotificationListenerService.requestRebind(
+                ComponentName(this, NotifyListener::class.java)
+            )
+        }
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) !=
             PackageManager.PERMISSION_GRANTED
         ) {
@@ -128,6 +136,16 @@ private fun App(
             val client = RemoteClient(target)
             NotificationBridge.client = client
             RemoteActions.client = client
+            NotificationBridge.get()?.requestPush()
+        }
+    }
+
+    // The listener can bind after the first frame or miss a post while the
+    // service was down; a slow re-sync keeps the computer's list accurate.
+    LaunchedEffect(state.connected) {
+        while (state.connected) {
+            NotificationBridge.get()?.requestPush()
+            delay(6000)
         }
     }
 

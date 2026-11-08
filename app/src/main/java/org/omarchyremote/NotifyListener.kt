@@ -45,7 +45,9 @@ class NotifyListener : NotificationListenerService() {
         pushAll()
     }
 
-    /** Sends the currently visible messaging notifications to the computer. */
+    /** Sends the currently visible notifications to the computer. */
+    fun requestPush() = pushAll()
+
     private fun pushAll() {
         val target = NotificationBridge.client ?: return
         val items = ArrayList<PhoneNotification>()
@@ -77,18 +79,36 @@ class NotifyListener : NotificationListenerService() {
         }.getOrDefault(sbn.packageName)
     }
 
-    /** Only notifications that carry text and offer a text reply are forwarded. */
+    /**
+     * Anything that reads like a message: a title or body, not our own
+     * notification, not an ongoing/media/system-summary card. A reply action is
+     * preferred but not required — the reply button simply does nothing when
+     * the sending app does not expose one.
+     */
     private fun messagingContent(sbn: StatusBarNotification): Pair<String, String>? {
+        if (sbn.packageName == packageName) return null
         val notification = sbn.notification ?: return null
         val extras = notification.extras ?: return null
-        val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty()
+
+        val flags = notification.flags
+        if (flags and Notification.FLAG_ONGOING_EVENT != 0) return null
+        if (flags and Notification.FLAG_GROUP_SUMMARY != 0) return null
+
+        val title = (extras.getCharSequence(Notification.EXTRA_TITLE)
+            ?: extras.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE))
+            ?.toString().orEmpty().trim()
         val text = (
             extras.getCharSequence(Notification.EXTRA_TEXT)
                 ?: extras.getCharSequence(Notification.EXTRA_BIG_TEXT)
-            )?.toString().orEmpty()
-        if (title.isBlank() || text.isBlank()) return null
-        if (replyAction(notification) == null) return null
-        return title to text
+                ?: extras.getCharSequence(Notification.EXTRA_SUMMARY_TEXT)
+            )?.toString().orEmpty().trim()
+
+        if (title.isBlank() && text.isBlank()) return null
+        // Skip the "3 new messages" bundle card; the individual ones carry text.
+        val isGroup = extras.getBoolean(Notification.EXTRA_IS_GROUP_CONVERSATION, false)
+        if (isGroup && text.isBlank()) return null
+
+        return title.ifBlank { appLabel(sbn) } to text
     }
 
     private fun replyAction(notification: Notification): Notification.Action? {

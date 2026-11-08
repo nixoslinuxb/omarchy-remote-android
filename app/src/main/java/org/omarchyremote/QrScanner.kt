@@ -40,6 +40,9 @@ fun QrScanner(
     val previewView = remember { PreviewView(context).apply { scaleType = PreviewView.ScaleType.FILL_CENTER } }
     val analysisExecutor = remember { Executors.newSingleThreadExecutor() }
     val delivered = remember { AtomicBoolean(false) }
+    // A phone lying face-up on the desk sees the monitor's QR and would pair to
+    // a stale code. Require the same payload twice before accepting it.
+    val lastPayload = remember { java.util.concurrent.atomic.AtomicReference<String?>(null) }
     val reader = remember { QRCodeReader() }
 
     DisposableEffect(Unit) {
@@ -75,8 +78,11 @@ fun QrScanner(
                 }
                 try {
                     val result = decode(reader, image)
-                    if (result != null && delivered.compareAndSet(false, true)) {
-                        onCode(result.text)
+                    if (result != null) {
+                        val previous = lastPayload.getAndSet(result.text)
+                        if (previous == result.text && delivered.compareAndSet(false, true)) {
+                            onCode(result.text)
+                        }
                     }
                 } finally {
                     image.close()

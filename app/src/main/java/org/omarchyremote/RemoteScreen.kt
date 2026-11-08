@@ -24,8 +24,8 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
@@ -39,6 +39,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -69,7 +70,7 @@ fun RemoteScreen(
     onUnpair: () -> Unit,
 ) {
     val player = state.player
-    var replyTo by remember { mutableStateOf<PhoneNotification?>(null) }
+    var replyTo by remember { mutableStateOf<String?>(null) }
     var islandExpanded by remember { mutableStateOf(false) }
 
     Box(Modifier.fillMaxSize()) {
@@ -211,15 +212,20 @@ fun RemoteScreen(
 
             Spacer(Modifier.height(10.dp))
 
-            // --- Seek slider (the rewind/forward buttons are gone) -------------
-            SeekBar(
-                positionMs = player?.positionMs ?: 0,
-                lengthMs = player?.lengthMs ?: 0,
-                enabled = player != null && (player.lengthMs > 0),
-                onSeek = onSeek,
-            )
-
-            Spacer(Modifier.height(6.dp))
+            // --- Seek slider ----------------------------------------------------
+            // Only browsers and players that actually implement MPRIS seeking
+            // get a bar; Firefox reports CanSeek but keeps Position at 0, so a
+            // bar there would be a lie.
+            val seekable = player != null && player.canSeek && player.lengthMs > 0
+            if (seekable) {
+                SeekBar(
+                    positionMs = player.positionMs,
+                    lengthMs = player.lengthMs,
+                    enabled = true,
+                    onSeek = onSeek,
+                )
+                Spacer(Modifier.height(6.dp))
+            }
 
             // --- Transport -----------------------------------------------------
             Row(
@@ -343,7 +349,14 @@ fun RemoteScreen(
                 state.notifications.forEach { item ->
                     NotificationRow(
                         item = item,
-                        onReply = { replyTo = item },
+                        replying = replyTo == item.key,
+                        onToggleReply = {
+                            replyTo = if (replyTo == item.key) null else item.key
+                        },
+                        onSendReply = { text ->
+                            onReply(item.key, text)
+                            replyTo = null
+                        },
                         onRead = { onMarkRead(item.key) },
                     )
                     Spacer(Modifier.height(6.dp))
@@ -363,104 +376,96 @@ fun RemoteScreen(
             Spacer(Modifier.height(16.dp))
         }
     }
-
-    replyTo?.let { target ->
-        ReplyDialog(
-            target = target,
-            onDismiss = { replyTo = null },
-            onSend = { text ->
-                onReply(target.key, text)
-                replyTo = null
-            },
-        )
-    }
-}
-
-@Composable
-private fun ReplyDialog(
-    target: PhoneNotification,
-    onDismiss: () -> Unit,
-    onSend: (String) -> Unit,
-) {
-    var text by remember { mutableStateOf("") }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = {
-            Text(
-                target.title.ifBlank { target.app },
-                color = OmarchyForeground,
-                fontSize = 16.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        },
-        text = {
-            OutlinedTextField(
-                value = text,
-                onValueChange = { text = it },
-                placeholder = { Text("Reply…", color = OmarchyMuted) },
-                minLines = 2,
-                modifier = Modifier.fillMaxWidth(),
-            )
-        },
-        confirmButton = {
-            TextButton(onClick = { onSend(text) }, enabled = text.isNotBlank()) {
-                Text("Send", color = OmarchyForeground)
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel", color = OmarchyMuted) }
-        },
-        containerColor = OmarchySurface,
-    )
 }
 
 @Composable
 private fun NotificationRow(
     item: PhoneNotification,
-    onReply: () -> Unit,
+    replying: Boolean,
+    onToggleReply: () -> Unit,
+    onSendReply: (String) -> Unit,
     onRead: () -> Unit,
 ) {
-    Row(
+    var text by remember(item.key, replying) { mutableStateOf("") }
+
+    Column(
         modifier = Modifier
             .fillMaxWidth()
             .glassPanel(RoundedCornerShape(18.dp))
             .padding(horizontal = 12.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Column(Modifier.weight(1f)) {
-            Text(
-                item.title.ifBlank { item.app },
-                color = OmarchyForeground,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    item.title.ifBlank { item.app },
+                    color = OmarchyForeground,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    item.text,
+                    color = OmarchyMuted,
+                    fontSize = 12.sp,
+                    maxLines = if (replying) 4 else 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Spacer(Modifier.width(8.dp))
+            GlassIconButton(
+                icon = if (replying) "close" else "reply",
+                contentDescription = if (replying) "Cancel reply" else "Reply",
+                onClick = onToggleReply,
+                size = 38.dp,
+                iconSize = 16.dp,
             )
-            Text(
-                item.text,
-                color = OmarchyMuted,
-                fontSize = 12.sp,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
+            Spacer(Modifier.width(6.dp))
+            GlassIconButton(
+                icon = "check",
+                contentDescription = "Mark as read",
+                onClick = onRead,
+                size = 38.dp,
+                iconSize = 16.dp,
             )
         }
-        Spacer(Modifier.width(8.dp))
-        GlassIconButton(
-            icon = "reply",
-            contentDescription = "Reply",
-            onClick = onReply,
-            size = 38.dp,
-            iconSize = 16.dp,
-        )
-        Spacer(Modifier.width(6.dp))
-        GlassIconButton(
-            icon = "check",
-            contentDescription = "Mark as read",
-            onClick = onRead,
-            size = 38.dp,
-            iconSize = 16.dp,
-        )
+
+        // The reply field opens in place, under the message, not as a dialog.
+        if (replying) {
+            Spacer(Modifier.height(8.dp))
+            OutlinedTextField(
+                value = text,
+                onValueChange = { text = it },
+                placeholder = { Text("Reply…", color = OmarchyMuted) },
+                maxLines = 4,
+                shape = RoundedCornerShape(14.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedTextColor = OmarchyForeground,
+                    unfocusedTextColor = OmarchyForeground,
+                    cursorColor = OmarchyForeground,
+                    focusedBorderColor = Color.White.copy(alpha = 0.35f),
+                    unfocusedBorderColor = Color.White.copy(alpha = 0.14f),
+                    focusedContainerColor = Color.White.copy(alpha = 0.05f),
+                    unfocusedContainerColor = Color.White.copy(alpha = 0.03f),
+                ),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(Modifier.height(6.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+            ) {
+                GlassIconButton(
+                    icon = "check",
+                    contentDescription = "Send reply",
+                    onClick = { if (text.isNotBlank()) onSendReply(text) },
+                    enabled = text.isNotBlank(),
+                    size = 40.dp,
+                    iconSize = 17.dp,
+                    emphasised = true,
+                )
+            }
+        }
     }
 }
 
@@ -600,11 +605,23 @@ private fun SeekBar(
     onSeek: (Long) -> Unit,
 ) {
     var dragging by remember { mutableStateOf(false) }
-    var preview by remember(positionMs) { mutableStateOf(positionMs.toFloat()) }
+    var preview by remember { mutableStateOf(positionMs.toFloat()) }
+
+    // The poller refreshes the position every second. Sync only between drags,
+    // otherwise the thumb is yanked back under the finger mid-gesture and the
+    // slider feels broken.
+    LaunchedEffect(positionMs, lengthMs, dragging) {
+        if (!dragging) preview = positionMs.toFloat()
+    }
+
+    // Streams and some browser tabs report no length; still allow dragging by
+    // giving the bar a sensible span beyond the current position.
+    val range = if (lengthMs > 0) lengthMs.toFloat()
+    else (positionMs + 120_000L).coerceAtLeast(120_000L).toFloat()
 
     Column(Modifier.fillMaxWidth()) {
         Slider(
-            value = if (dragging) preview else positionMs.toFloat(),
+            value = preview.coerceIn(0f, range),
             onValueChange = {
                 dragging = true
                 preview = it
@@ -613,14 +630,14 @@ private fun SeekBar(
                 dragging = false
                 onSeek(preview.toLong())
             },
-            valueRange = 0f..(lengthMs.coerceAtLeast(1).toFloat()),
+            valueRange = 0f..range,
             enabled = enabled,
             colors = SliderDefaults.colors(
                 thumbColor = OmarchyForeground,
                 activeTrackColor = OmarchyForeground.copy(alpha = 0.85f),
                 inactiveTrackColor = OmarchyBorder,
             ),
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().height(36.dp),
         )
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text(clock(positionMs), color = OmarchyMuted, fontSize = 11.sp)

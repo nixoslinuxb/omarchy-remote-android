@@ -78,6 +78,7 @@ data class PlayerState(
     val canPrevious: Boolean,
     val positionMs: Long = 0,
     val lengthMs: Long = 0,
+    val canSeek: Boolean = false,
 ) {
     val isPlaying: Boolean get() = status.equals("Playing", ignoreCase = true)
     val hasTrack: Boolean get() = title.isNotBlank()
@@ -156,6 +157,7 @@ class RemoteClient(private val pairing: Pairing) {
             canPrevious = playerJson.optBoolean("canPrev", false),
             positionMs = playerJson.optLong("position", 0) / 1000,
             lengthMs = playerJson.optLong("length", 0) / 1000,
+            canSeek = playerJson.optBoolean("canSeek", false),
         )
         val volumeJson = root.optJSONObject("volume")
 

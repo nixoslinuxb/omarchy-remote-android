@@ -6,12 +6,20 @@ phone becomes a remote for whatever is playing there.
 
 Android 16 (API 36) only, written in Kotlin with Jetpack Compose.
 
+## Design
+
+- **Liquid glass**: a blurred colour backdrop under translucent, hairline-bordered
+  glass surfaces. No flat grey cards.
+- **Icon-only controls**: every tappable control is a single modern SVG glyph in
+  a glass capsule. There are no text buttons anywhere.
+- **SVG assets**: `assets/icons/*.svg`, decoded with Coil and tinted at draw time.
+
 ## Features
 
 - Play / pause, next, previous, seek ±10 seconds
 - Volume up / down / mute and a volume slider
 - Album art, title, artist, album, live playback state
-- QR pairing with a camera scanner and a manual-link fallback
+- QR pairing with a camera scanner and a manual-link fallback (keyboard icon)
 - Certificate pinning: the app trusts exactly the certificate whose SHA-256
   fingerprint came from the QR code
 
@@ -23,8 +31,7 @@ The pairing payload is:
 https://<computer-ip>:8765/#t=<token>&f=<sha256-fingerprint>
 ```
 
-- The token sits in the URL fragment, which is never sent to the server, so it
-  cannot be observed on the network.
+- The token sits in the URL fragment, which is never sent to the server.
 - The computer generates a new certificate and a new token on every start, so
   restarting it requires scanning a new QR code.
 - The app rejects any certificate whose fingerprint does not match; a wrong pin
@@ -35,12 +42,12 @@ https://<computer-ip>:8765/#t=<token>&f=<sha256-fingerprint>
 ## Requirements
 
 - Computer and phone on the same Wi-Fi network
-- `omarchy-remote` service running on the computer (started from the bar icon)
+- `omarchy-remote` running on the computer (started from the bar icon)
 - Android 16 / API 36
 
 ## Build
 
-The project needs JDK 21 and an Android SDK with platform 36.
+Needs JDK 21 and an Android SDK with platform 36.
 
 ```bash
 export JAVA_HOME=/path/to/jdk-21
@@ -74,17 +81,39 @@ its properties are git-ignored.
 adb install -r app/build/outputs/apk/release/app-release.apk
 ```
 
+## Toolchain
+
+| Component | Version |
+|---|---|
+| Gradle | 9.2.0 |
+| Android Gradle Plugin | 8.13.0 |
+| Kotlin | 2.4.21 |
+| Compose BOM | 2025.10.01 |
+| Coil (SVG) | 3.5.0 |
+| OkHttp | 5.2.1 |
+| CameraX | 1.5.1 |
+| ZXing core | 3.5.3 |
+
+No deprecated libraries are used: Compose Material icons were removed in favour
+of the SVG assets, and no API marked deprecated is called by app code. The only
+remaining deprecation notes during a build come from the Android Gradle Plugin
+declaring its own dependencies with multi-string notation, which is a future
+Gradle 10 concern for the plugin, not this app.
+
 ## Layout
 
 | File | Role |
 |---|---|
 | `MainActivity.kt` | Activity, camera permission, routes between pair and remote |
-| `PairScreen.kt` | QR scanner screen, manual link entry |
+| `PairScreen.kt` | Glass pairing screen, QR scanner layer, manual link entry |
 | `QrScanner.kt` | CameraX preview + ZXing decoding |
 | `RemoteClient.kt` | QR parsing, pinned TLS, HTTP calls, pairing storage |
 | `RemoteViewModel.kt` | Polling state, commands, album art loading |
-| `RemoteScreen.kt` | The remote UI |
+| `RemoteScreen.kt` | The glass remote UI, icon-only transport |
+| `Glass.kt` | `AssetIcon`, `GlassIconButton`, glass panel modifier |
+| `LiquidBackdrop.kt` | Blurred colour fields behind the glass |
 | `Theme.kt` | Omarchy colour palette |
+| `OmarchyRemoteApp.kt` | Coil image loader with the SVG decoder |
 
 ## Limits
 

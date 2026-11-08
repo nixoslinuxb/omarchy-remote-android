@@ -4,21 +4,14 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-
-    <!-- Phone body: an outline so it reads on the dark adaptive background. -->
-    <path
-        android:pathData="M44,16h20a16,16 0 0 1 16,16v44a16,16 0 0 1 -16,16h-20a16,16 0 0 1 -16,-16v-44a16,16 0 0 1 16,-16z"
-        android:fillColor="#00000000"
-        android:strokeColor="#cacccc"
-        android:strokeWidth="4.5" />
-
-    <!-- Play triangle: the remote's main action. -->
-    <path
-        android:fillColor="#cacccc"
-        android:pathData="M47.5,39.5 L47.5,62.5 L66.5,51 z" />
-
-    <!-- Small control bar under the triangle. -->
-    <path
-        android:fillColor="#707880"
-        android:pathData="M46.25,75h15.5a2.25,2.25 0 0 1 0,4.5h-15.5a2.25,2.25 0 0 1 0,-4.5z" />
+    <group
+        android:translateX="36"
+        android:translateY="18"
+        android:scaleX="0.26667"
+        android:scaleY="0.26667">
+        <path
+            android:fillColor="#cacccc"
+            android:fillType="evenOdd"
+            android:pathData="m105 30.002h15v14.997h15v180.001h-15v15h-15v15.002h-75v-15.002h-15v-15h-15v-180.001h15v-14.997h15v-15.002h75zm-60 194.998h45v-179.998h-45z" />
+    </group>
 </vector>

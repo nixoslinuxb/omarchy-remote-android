@@ -6,4 +6,12 @@
         <item name="android:navigationBarColor">#101315</item>
         <item name="android:windowLightStatusBar">false</item>
     </style>
+
+    <!-- System splash: the Omarchy mark on the theme background, no white flash. -->
+    <style name="Theme.OmarchyRemote.Splash" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">#101315</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/ic_splash_logo</item>
+        <item name="windowSplashScreenIconBackgroundColor">#101315</item>
+        <item name="postSplashScreenTheme">@style/Theme.OmarchyRemote</item>
+    </style>
 </resources>

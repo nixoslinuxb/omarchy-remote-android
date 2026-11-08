@@ -20,6 +20,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
+import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 
@@ -34,6 +35,9 @@ class MainActivity : ComponentActivity() {
     private var cameraGranted = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        // Keep the system splash until the first frame is ready, then hand over
+        // to the in-app Omarchy wordmark splash.
+        installSplashScreen()
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         cameraGranted = ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) ==
@@ -41,12 +45,18 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             OmarchyRemoteTheme {
+                var splashDone by remember { mutableStateOf(false) }
+
                 App(
                     cameraGranted = cameraGranted,
                     requestCamera = {
                         if (!cameraGranted) requestCamera.launch(Manifest.permission.CAMERA)
                     },
                 )
+
+                if (!splashDone) {
+                    OmarchySplash(onFinished = { splashDone = true })
+                }
             }
         }
     }

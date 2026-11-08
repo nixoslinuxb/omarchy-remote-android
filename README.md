@@ -8,6 +8,10 @@ Android 16 (API 36) only, written in Kotlin with Jetpack Compose.
 
 ## Design
 
+- **App icon**: Omarchy's own mark — the blocky "O" from `/usr/share/omarchy/logo.svg`
+  — in `#cacccc` on the `#101315` adaptive-icon background.
+- **Splash**: the system splash shows that mark; an in-app splash then fades in
+  the full Omarchy wordmark (`assets/omarchy-wordmark.svg`) while state loads.
 - **Liquid glass**: a blurred colour backdrop under translucent, hairline-bordered
   glass surfaces. No flat grey cards.
 - **Icon-only controls**: every tappable control is a single modern SVG glyph in

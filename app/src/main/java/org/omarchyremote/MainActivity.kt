@@ -84,6 +84,8 @@ private fun App(
 
     var pairing by remember { mutableStateOf(PairingStore.load(context)) }
     var pairingExpired by remember { mutableStateOf(false) }
+    // Set when the computer stopped serving: the phone returns to the QR screen.
+    var serviceStopped by remember { mutableStateOf(false) }
     var connecting by remember { mutableStateOf(false) }
 
     // The listener needs access before it can forward anything.
@@ -169,6 +171,19 @@ private fun App(
         }
     }
 
+    // The bar's stop button ends the service; the pairing is no longer usable,
+    // so drop back to the QR screen and say why.
+    LaunchedEffect(state.connectionLost) {
+        if (state.connectionLost) {
+            PairingStore.clear(context)
+            NotificationBridge.client = null
+            RemoteActions.client = null
+            MediaNotificationService.stop(context)
+            serviceStopped = true
+            pairing = null
+        }
+    }
+
     if (pairing != null && connecting) {
         ConnectingScreen()
         return
@@ -182,9 +197,11 @@ private fun App(
             onPaired = { scanned ->
                 PairingStore.save(context, scanned)
                 pairingExpired = false
+                serviceStopped = false
                 pairing = scanned
             },
             expired = pairingExpired,
+            stopped = serviceStopped,
         )
         return
     }

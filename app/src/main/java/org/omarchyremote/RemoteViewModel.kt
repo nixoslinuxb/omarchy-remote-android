@@ -29,9 +29,15 @@ data class RemoteUiState(
     val notifications: List<PhoneNotification> = emptyList(),
     val notificationsMuted: Boolean = false,
     val disconnected: Boolean = false,
+    val connectionLost: Boolean = false,
 )
 
 class RemoteViewModel(application: Application) : AndroidViewModel(application) {
+
+    private companion object {
+        /** Three missed polls in a row (~3 s) means the service is not running. */
+        const val UNPAIR_AFTER_FAILURES = 3
+    }
 
     private val _state = MutableStateFlow(RemoteUiState())
     val state: StateFlow<RemoteUiState> = _state.asStateFlow()
@@ -41,10 +47,12 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
     private var noticeJob: Job? = null
     private var artworkKey: String? = null
     private var lastClipboardId: Long = 0
+    private var consecutiveFailures = 0
 
     fun attach(pairing: Pairing) {
         client = RemoteClient(pairing)
         artworkKey = null
+        consecutiveFailures = 0
         _state.value = RemoteUiState()
         startPolling()
     }
@@ -72,6 +80,7 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
             runCatching { active.snapshot() }
         }
         result.onSuccess { snapshot ->
+            consecutiveFailures = 0
             _state.update {
                 it.copy(
                     connected = true,
@@ -95,9 +104,16 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
                 _state.update { it.copy(pairingExpired = true, connected = false) }
                 polling?.cancel()
             } else {
+                consecutiveFailures++
+                val gone = consecutiveFailures >= UNPAIR_AFTER_FAILURES
                 _state.update {
-                    it.copy(connected = false, error = error.message ?: "Connection lost")
+                    it.copy(
+                        connected = false,
+                        error = error.message ?: "Connection lost",
+                        connectionLost = gone,
+                    )
                 }
+                if (gone) polling?.cancel()
             }
         }
     }
@@ -310,6 +326,7 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
     /** Ends the session on both sides and forgets the pairing. */
     fun disconnect(onDone: () -> Unit) {
         val active = client
+        polling?.cancel()
         viewModelScope.launch {
             withContext(Dispatchers.IO) { runCatching { active?.disconnect() } }
             polling?.cancel()

@@ -46,6 +46,7 @@ fun PairScreen(
     requestCamera: () -> Unit,
     onPaired: (Pairing) -> Unit,
     expired: Boolean = false,
+    stopped: Boolean = false,
 ) {
     var scanning by remember { mutableStateOf(false) }
 
@@ -110,7 +111,16 @@ fun PairScreen(
                     textAlign = TextAlign.Center,
                 )
 
-                if (expired) {
+                if (stopped) {
+                    Spacer(Modifier.height(16.dp))
+                    Text(
+                        "The computer stopped the session. Start it again from the bar, then scan the new QR code.",
+                        color = OmarchyUrgent,
+                        fontSize = 13.sp,
+                        lineHeight = 18.sp,
+                        textAlign = TextAlign.Center,
+                    )
+                } else if (expired) {
                     Spacer(Modifier.height(16.dp))
                     Text(
                         "Pairing expired — the computer restarted. Scan the new QR code.",

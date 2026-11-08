@@ -26,7 +26,7 @@ import androidx.compose.ui.platform.LocalContext
 import kotlinx.coroutines.delay
 
 /**
- * In-app splash: the Omarchy wordmark on the theme background while the pairing
+ * In-app splash: Omarchy's own mark on the theme background while the pairing
  * state loads. It fades out and hands over to the real screen.
  */
 @Composable
@@ -63,13 +63,13 @@ fun OmarchySplash(onFinished: () -> Unit) {
         ) {
             AsyncImage(
                 model = ImageRequest.Builder(LocalContext.current)
-                    .data("file:///android_asset/omarchy-wordmark.svg")
+                    .data("file:///android_asset/omarchy-mark.svg")
                     .build(),
                 contentDescription = "Omarchy",
                 contentScale = ContentScale.Fit,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(64.dp),
+                    .height(150.dp),
             )
         }
     }

@@ -2,16 +2,10 @@
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
-    android:viewportWidth="108"
-    android:viewportHeight="108">
-    <group
-        android:translateX="36"
-        android:translateY="18"
-        android:scaleX="0.26667"
-        android:scaleY="0.26667">
-        <path
-            android:fillColor="#cacccc"
-            android:fillType="evenOdd"
-            android:pathData="m105 30.002h15v14.997h15v180.001h-15v15h-15v15.002h-75v-15.002h-15v-15h-15v-180.001h15v-14.997h15v-15.002h75zm-60 194.998h45v-179.998h-45z" />
-    </group>
+    android:viewportWidth="300"
+    android:viewportHeight="300">
+    <path
+        android:fillColor="#9ECE6A"
+        android:fillType="evenOdd"
+        android:pathData="M20 80 L20 140 L30 140 L40 140 L40 90 L40 40 L90 40 L140 40 L140 30 L140 20 L80 20 L20 20 L20 80 Z M160 40 L160 60 L110 60 L60 60 L60 150 L60 240 L150 240 L240 240 L240 150 L240 60 L230 60 L220 60 L220 50 L220 40 L240 40 L260 40 L260 150 L260 260 L210 260 L160 260 L160 280 L160 300 L170 300 L180 300 L180 290 L180 280 L230 280 L280 280 L280 150 L280 20 L220 20 L160 20 L160 40 Z M20 220 L20 280 L80 280 L140 280 L140 270 L140 260 L90 260 L40 260 L40 210 L40 160 L30 160 L20 160 L20 220 Z" />
 </vector>

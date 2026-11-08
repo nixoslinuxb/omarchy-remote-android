@@ -19,9 +19,33 @@ Android 16 (API 36) only, written in Kotlin with Jetpack Compose.
 - Play / pause, next, previous, seek ±10 seconds
 - Volume up / down / mute and a volume slider
 - Album art, title, artist, album, live playback state
+- **Send clipboard**: one tap copies the phone clipboard onto the computer
+- **Send file or photo**: pick any file; images land in `~/Pictures/omarchy-remote/`,
+  everything else in `~/Downloads/omarchy-remote/`
 - QR pairing with a camera scanner and a manual-link fallback (keyboard icon)
 - Certificate pinning: the app trusts exactly the certificate whose SHA-256
   fingerprint came from the QR code
+
+## Licensing
+
+Every dependency is open source, and every one is Apache-2.0 apart from the BSD
+parts of CameraX:
+
+| Component | License |
+|---|---|
+| Kotlin, kotlinx, Compose (JetBrains) | Apache-2.0 |
+| AndroidX (activity, lifecycle, core, compose) | Apache-2.0 |
+| CameraX | Apache-2.0 + BSD |
+| OkHttp, Okio | Apache-2.0 |
+| Coil 3 (image/SVG loading) | Apache-2.0 |
+| Androidsvg (via Coil) | Apache-2.0 |
+| ZXing core | Apache-2.0 |
+| Guava / AutoValue annotations (transitive) | Apache-2.0 |
+| jspecify (transitive) | Apache-2.0 |
+
+No proprietary or closed-source package is used. Icons are original SVGs
+authored for this project, so no third-party icon licence applies.
+
 
 ## Pairing and trust
 

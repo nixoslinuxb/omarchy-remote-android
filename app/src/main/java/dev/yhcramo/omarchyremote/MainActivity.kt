@@ -1,11 +1,16 @@
 package dev.yhcramo.omarchyremote
 
 import android.Manifest
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Bundle
+import android.provider.OpenableColumns
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -58,6 +63,23 @@ private fun App(
 
     var pairing by remember { mutableStateOf(PairingStore.load(context)) }
 
+    val filePicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            val resolver = context.contentResolver
+            var name = "file"
+            val mime = resolver.getType(uri) ?: "application/octet-stream"
+            resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    if (index >= 0) name = cursor.getString(index) ?: name
+                }
+            }
+            viewModel.uploadFile(uri, name, mime)
+        }
+    }
+
     LaunchedEffect(pairing) {
         val current = pairing
         if (current != null) viewModel.attach(current) else viewModel.detach()
@@ -94,6 +116,17 @@ private fun App(
             onVolumeDown = { viewModel.volume("down") },
             onMute = { viewModel.volume("mute") },
             onVolumeSet = { viewModel.volume("set", it) },
+            onPaste = {
+                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                val text = clipboard?.primaryClip?.takeIf { it.itemCount > 0 }
+                    ?.getItemAt(0)?.coerceToText(context)?.toString()
+                if (text.isNullOrEmpty()) {
+                    viewModel.sendClipboard("")
+                } else {
+                    viewModel.sendClipboard(text)
+                }
+            },
+            onUpload = { filePicker.launch(arrayOf("*/*")) },
             onUnpair = {
                 PairingStore.clear(context)
                 pairing = null

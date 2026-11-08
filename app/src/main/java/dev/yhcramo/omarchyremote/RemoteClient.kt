@@ -141,6 +141,27 @@ class RemoteClient(private val pairing: Pairing) {
         post("/api/volume", payload.toString())
     }
 
+    /** Sends phone clipboard text to the computer clipboard. */
+    fun clipboard(text: String) {
+        post("/api/clipboard", JSONObject().put("text", text).toString())
+    }
+
+    /** Uploads a file's bytes; the computer writes it into its upload folder. */
+    fun upload(name: String, mime: String, bytes: ByteArray) {
+        val encoded = java.net.URLEncoder.encode(name, java.nio.charset.StandardCharsets.UTF_8)
+        val request = Request.Builder()
+            .url("${pairing.baseUrl}/api/upload?name=$encoded")
+            .header("X-Token", pairing.token)
+            .post(bytes.toRequestBody(mime.toMediaType()))
+            .build()
+        client.newCall(request).execute().use { response ->
+            when {
+                response.code == 401 -> throw PairingExpiredException("Pairing expired")
+                !response.isSuccessful -> throw IllegalStateException("HTTP ${response.code}")
+            }
+        }
+    }
+
     fun artwork(): Bitmap? {
         val request = Request.Builder()
             .url("${pairing.baseUrl}/api/art")
@@ -155,8 +176,7 @@ class RemoteClient(private val pairing: Pairing) {
         }
     }
 
-    private fun get(path: String): String {
-        val request = Request.Builder()
+    private fun get(path: String): String {        val request = Request.Builder()
             .url(pairing.baseUrl + path)
             .header("X-Token", pairing.token)
             .build()

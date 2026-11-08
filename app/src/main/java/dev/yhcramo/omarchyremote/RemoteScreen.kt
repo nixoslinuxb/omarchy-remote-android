@@ -47,6 +47,8 @@ fun RemoteScreen(
     onVolumeDown: () -> Unit,
     onMute: () -> Unit,
     onVolumeSet: (Int) -> Unit,
+    onPaste: () -> Unit,
+    onUpload: () -> Unit,
     onUnpair: () -> Unit,
 ) {
     val player = state.player
@@ -276,7 +278,34 @@ fun RemoteScreen(
                     iconSize = 20.dp,
                     tint = if (state.muted) OmarchyUrgent else OmarchyForeground,
                 )
+                Spacer(Modifier.width(14.dp))
+                GlassIconButton(
+                    icon = "clipboard",
+                    contentDescription = "Send clipboard to computer",
+                    onClick = onPaste,
+                    size = 50.dp,
+                    iconSize = 20.dp,
+                )
+                Spacer(Modifier.width(14.dp))
+                GlassIconButton(
+                    icon = "upload",
+                    contentDescription = "Send a file or photo to computer",
+                    onClick = onUpload,
+                    size = 50.dp,
+                    iconSize = 20.dp,
+                )
             }
+
+            // Transient feedback under the icon row; the controls stay icon-only.
+            Text(
+                text = state.notice.orEmpty(),
+                color = OmarchyMuted,
+                fontSize = 12.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+            )
         }
     }
 }

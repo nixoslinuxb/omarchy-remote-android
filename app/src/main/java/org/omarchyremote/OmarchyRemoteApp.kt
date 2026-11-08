@@ -1,4 +1,4 @@
-package dev.yhcramo.omarchyremote
+package org.omarchyremote
 
 import android.app.Application
 import coil3.ImageLoader

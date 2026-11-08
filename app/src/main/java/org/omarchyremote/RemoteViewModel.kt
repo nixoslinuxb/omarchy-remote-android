@@ -1,4 +1,4 @@
-package dev.yhcramo.omarchyremote
+package org.omarchyremote
 
 import android.app.Application
 import android.graphics.Bitmap
@@ -25,6 +25,10 @@ data class RemoteUiState(
     val artwork: Bitmap? = null,
     val busy: Boolean = false,
     val notice: String? = null,
+    val players: List<PlayerChoice> = emptyList(),
+    val notifications: List<PhoneNotification> = emptyList(),
+    val notificationsMuted: Boolean = false,
+    val disconnected: Boolean = false,
 )
 
 class RemoteViewModel(application: Application) : AndroidViewModel(application) {
@@ -76,11 +80,16 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
                     player = snapshot.player,
                     volume = snapshot.volume,
                     muted = snapshot.muted,
+                    players = snapshot.players,
+                    notifications = if (snapshot.notificationsMuted) emptyList() else snapshot.notifications,
+                    notificationsMuted = snapshot.notificationsMuted,
+                    disconnected = snapshot.disconnected,
                 )
             }
             loadArtwork(snapshot.player)
             syncClipboard(active)
             syncOutbox(active)
+            applyNotifyActions(active)
         }.onFailure { error ->
             if (error is PairingExpiredException) {
                 _state.update { it.copy(pairingExpired = true, connected = false) }
@@ -262,6 +271,50 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
         val ext = name.substringAfterLast('.', "").lowercase()
         return android.webkit.MimeTypeMap.getSingleton()
             .getMimeTypeFromExtension(ext) ?: "application/octet-stream"
+    }
+
+    /** Executes replies and read-marks the computer asked for. */
+    private suspend fun applyNotifyActions(active: RemoteClient) {
+        val actions = withContext(Dispatchers.IO) {
+            runCatching { active.actions() }.getOrNull()
+        } ?: return
+        if (actions.isEmpty()) return
+        val bridge = NotificationBridge.get()
+        for (action in actions) {
+            when (action.kind) {
+                "reply" -> bridge?.reply(action.key, action.text)
+                "read" -> bridge?.markRead(action.key)
+            }
+        }
+        if (actions.any { it.kind == "reply" }) showNotice("Reply sent")
+    }
+
+    fun seekTo(positionMs: Long) = command { it.seekTo(positionMs) }
+
+    fun selectPlayer(id: String) {
+        val active = client ?: return
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { runCatching { active.selectPlayer(id) } }
+            refresh()
+        }
+    }
+
+    fun setNotificationsMuted(muted: Boolean) {
+        val active = client ?: return
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { runCatching { active.muteNotifications(muted) } }
+            _state.update { it.copy(notificationsMuted = muted) }
+        }
+    }
+
+    /** Ends the session on both sides and forgets the pairing. */
+    fun disconnect(onDone: () -> Unit) {
+        val active = client
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { runCatching { active?.disconnect() } }
+            polling?.cancel()
+            onDone()
+        }
     }
 
     private fun handleFailure(error: Throwable) {

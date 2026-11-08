@@ -1,4 +1,4 @@
-package dev.yhcramo.omarchyremote
+package org.omarchyremote
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background

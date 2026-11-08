@@ -1,4 +1,4 @@
-package dev.yhcramo.omarchyremote
+package org.omarchyremote
 
 import android.content.Context
 import android.graphics.Bitmap
@@ -76,6 +76,8 @@ data class PlayerState(
     val hasArt: Boolean,
     val canNext: Boolean,
     val canPrevious: Boolean,
+    val positionMs: Long = 0,
+    val lengthMs: Long = 0,
 ) {
     val isPlaying: Boolean get() = status.equals("Playing", ignoreCase = true)
     val hasTrack: Boolean get() = title.isNotBlank()
@@ -85,10 +87,36 @@ data class ClipboardOut(val id: Long, val text: String)
 
 data class OutboxItem(val id: String, val name: String, val size: Long)
 
+data class PlayerChoice(
+    val id: String,
+    val label: String,
+    val title: String,
+    val artist: String,
+    val status: String,
+    val selected: Boolean,
+)
+
+data class PhoneNotification(
+    val key: String,
+    val app: String,
+    val title: String,
+    val text: String,
+)
+
+data class NotifyAction(
+    val kind: String,
+    val key: String,
+    val text: String,
+)
+
 data class RemoteSnapshot(
     val player: PlayerState?,
     val volume: Int,
     val muted: Boolean,
+    val players: List<PlayerChoice> = emptyList(),
+    val notifications: List<PhoneNotification> = emptyList(),
+    val notificationsMuted: Boolean = false,
+    val disconnected: Boolean = false,
 )
 
 /** Any failure that should send the user back to pairing. */
@@ -126,13 +154,61 @@ class RemoteClient(private val pairing: Pairing) {
             hasArt = playerJson.optBoolean("hasArt", false),
             canNext = playerJson.optBoolean("canNext", false),
             canPrevious = playerJson.optBoolean("canPrev", false),
+            positionMs = playerJson.optLong("position", 0) / 1000,
+            lengthMs = playerJson.optLong("length", 0) / 1000,
         )
         val volumeJson = root.optJSONObject("volume")
+
+        val players = ArrayList<PlayerChoice>()
+        media?.optJSONArray("players")?.let { array ->
+            for (i in 0 until array.length()) {
+                val entry = array.optJSONObject(i) ?: continue
+                val id = entry.optString("id", "")
+                if (id.isEmpty()) continue
+                players.add(
+                    PlayerChoice(
+                        id = id,
+                        label = entry.optString("label", ""),
+                        title = entry.optString("title", ""),
+                        artist = entry.optString("artist", ""),
+                        status = entry.optString("status", ""),
+                        selected = entry.optBoolean("selected", false),
+                    )
+                )
+            }
+        }
+
+        val notifications = ArrayList<PhoneNotification>()
+        root.optJSONArray("notifications")?.let { array ->
+            for (i in 0 until array.length()) {
+                val entry = array.optJSONObject(i) ?: continue
+                val key = entry.optString("key", "")
+                if (key.isEmpty()) continue
+                notifications.add(
+                    PhoneNotification(
+                        key = key,
+                        app = entry.optString("app", ""),
+                        title = entry.optString("title", ""),
+                        text = entry.optString("text", ""),
+                    )
+                )
+            }
+        }
+
         return RemoteSnapshot(
             player = player,
             volume = volumeJson?.optInt("volume", 0) ?: 0,
             muted = volumeJson?.optBoolean("muted", false) ?: false,
+            players = players,
+            notifications = notifications,
+            notificationsMuted = root.optBoolean("notificationsMuted", false),
+            disconnected = root.optBoolean("disconnected", false),
         )
+    }
+
+    fun seekTo(positionMs: Long) {
+        // The API seeks by offset; compute it against the last known position.
+        post("/api/media", JSONObject().put("action", "seekTo").put("position", positionMs).toString())
     }
 
     fun media(action: String, seconds: Int? = null) {
@@ -211,6 +287,47 @@ class RemoteClient(private val pairing: Pairing) {
             }
             response.body.byteStream().use { sink(it, response.body.contentLength()) }
         }
+    }
+
+    fun selectPlayer(id: String) {
+        post("/api/player", JSONObject().put("id", id).toString())
+    }
+
+    /** Tells the computer to stop serving, so both sides end the session. */
+    fun disconnect() {
+        runCatching { post("/api/disconnect", "{}") }
+    }
+
+    fun muteNotifications(muted: Boolean) {
+        post("/api/notify/mute", JSONObject().put("muted", muted).toString())
+    }
+
+    fun pushNotifications(items: List<PhoneNotification>) {
+        val array = org.json.JSONArray()
+        items.forEach { item ->
+            array.put(
+                JSONObject()
+                    .put("key", item.key)
+                    .put("app", item.app)
+                    .put("title", item.title)
+                    .put("text", item.text)
+            )
+        }
+        post("/api/notify", JSONObject().put("items", array).toString())
+    }
+
+    fun actions(): List<NotifyAction> {
+        val root = JSONObject(get("/api/notify/actions"))
+        val array = root.optJSONArray("actions") ?: return emptyList()
+        val out = ArrayList<NotifyAction>(array.length())
+        for (i in 0 until array.length()) {
+            val entry = array.optJSONObject(i) ?: continue
+            val kind = entry.optString("kind", "")
+            val key = entry.optString("key", "")
+            if (kind.isEmpty() || key.isEmpty()) continue
+            out.add(NotifyAction(kind, key, entry.optString("text", "")))
+        }
+        return out
     }
 
     fun ackOutbox(id: String) {

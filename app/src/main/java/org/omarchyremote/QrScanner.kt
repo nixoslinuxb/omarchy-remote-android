@@ -1,4 +1,4 @@
-package dev.yhcramo.omarchyremote
+package org.omarchyremote
 
 import android.util.Size
 import androidx.camera.core.CameraSelector

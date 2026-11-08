@@ -1,24 +1,27 @@
-package dev.yhcramo.omarchyremote
+package org.omarchyremote
 
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -27,12 +30,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil3.compose.AsyncImage
+import coil3.request.ImageRequest
 
 @Composable
 fun PairScreen(
@@ -42,9 +48,6 @@ fun PairScreen(
     expired: Boolean = false,
 ) {
     var scanning by remember { mutableStateOf(false) }
-    var manual by remember { mutableStateOf(false) }
-    var manualText by remember { mutableStateOf("") }
-    var manualError by remember { mutableStateOf<String?>(null) }
 
     Box(Modifier.fillMaxSize()) {
         LiquidBackdrop()
@@ -79,9 +82,7 @@ fun PairScreen(
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Box(
-                    Modifier
-                        .size(84.dp)
-                        .glassPanel(RoundedCornerShape(28.dp)),
+                    Modifier.size(84.dp).glassPanel(RoundedCornerShape(28.dp)),
                     contentAlignment = Alignment.Center,
                 ) {
                     AssetIcon(
@@ -130,62 +131,6 @@ fun PairScreen(
                     iconSize = 30.dp,
                     emphasised = true,
                 )
-
-                Spacer(Modifier.height(16.dp))
-
-                GlassIconButton(
-                    icon = if (manual) "close" else "keyboard",
-                    contentDescription = if (manual) "Hide manual entry" else "Enter pairing link manually",
-                    onClick = { manual = !manual },
-                    size = 46.dp,
-                    iconSize = 19.dp,
-                )
-
-                if (manual) {
-                    Spacer(Modifier.height(18.dp))
-                    OutlinedTextField(
-                        value = manualText,
-                        onValueChange = {
-                            manualText = it
-                            manualError = null
-                        },
-                        placeholder = { Text("https://…/#t=…&f=…", color = OmarchyMuted) },
-                        singleLine = false,
-                        minLines = 2,
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                        shape = RoundedCornerShape(18.dp),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedTextColor = OmarchyForeground,
-                            unfocusedTextColor = OmarchyForeground,
-                            cursorColor = OmarchyForeground,
-                            focusedBorderColor = Color.White.copy(alpha = 0.35f),
-                            unfocusedBorderColor = Color.White.copy(alpha = 0.14f),
-                            focusedContainerColor = Color.White.copy(alpha = 0.05f),
-                            unfocusedContainerColor = Color.White.copy(alpha = 0.03f),
-                        ),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    if (manualError != null) {
-                        Spacer(Modifier.height(8.dp))
-                        Text(manualError!!, color = OmarchyUrgent, fontSize = 13.sp)
-                    }
-                    Spacer(Modifier.height(14.dp))
-                    GlassIconButton(
-                        icon = "check",
-                        contentDescription = "Pair",
-                        onClick = {
-                            val parsed = Pairing.fromQr(manualText)
-                            if (parsed == null) {
-                                manualError = "That does not look like a valid pairing link."
-                            } else {
-                                onPaired(parsed)
-                            }
-                        },
-                        size = 56.dp,
-                        iconSize = 24.dp,
-                        emphasised = true,
-                    )
-                }
             }
 
             Spacer(Modifier.height(22.dp))
@@ -195,9 +140,7 @@ fun PairScreen(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Box(
-                    Modifier
-                        .size(7.dp)
-                        .background(OmarchyMuted, RoundedCornerShape(4.dp))
+                    Modifier.size(7.dp).background(OmarchyMuted, RoundedCornerShape(4.dp))
                 )
                 Spacer(Modifier.width(9.dp))
                 Text(
@@ -206,6 +149,56 @@ fun PairScreen(
                     fontSize = 12.sp,
                 )
             }
+        }
+    }
+}
+
+/** Shown once a QR has been read, while the first state request is in flight. */
+@Composable
+fun ConnectingScreen() {
+    Box(Modifier.fillMaxSize()) {
+        LiquidBackdrop()
+
+        val pulse = rememberInfiniteTransition(label = "pulse")
+        val scale by pulse.animateFloat(
+            initialValue = 0.92f,
+            targetValue = 1.04f,
+            animationSpec = infiniteRepeatable(tween(1100, easing = LinearEasing), RepeatMode.Reverse),
+            label = "scale",
+        )
+
+        Column(
+            modifier = Modifier.fillMaxSize().padding(horizontal = 40.dp),
+            verticalArrangement = Arrangement.Center,
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            AsyncImage(
+                model = ImageRequest.Builder(LocalContext.current)
+                    .data("file:///android_asset/omarchy-mark.svg")
+                    .build(),
+                contentDescription = null,
+                contentScale = ContentScale.Fit,
+                modifier = Modifier
+                    .size(120.dp)
+                    .graphicsLayer {
+                        scaleX = scale
+                        scaleY = scale
+                    },
+            )
+            Spacer(Modifier.height(26.dp))
+            Text(
+                "Connecting…",
+                color = OmarchyForeground,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Spacer(Modifier.height(6.dp))
+            Text(
+                "Verifying the computer's certificate",
+                color = OmarchyMuted,
+                fontSize = 13.sp,
+                textAlign = TextAlign.Center,
+            )
         }
     }
 }
@@ -220,7 +213,7 @@ private fun ScannerLayer(
     Box(
         Modifier
             .fillMaxSize()
-            .background(Color.Black)
+            .background(androidx.compose.ui.graphics.Color.Black)
             .windowInsetsPadding(WindowInsets.safeDrawing)
     ) {
         if (cameraGranted) {

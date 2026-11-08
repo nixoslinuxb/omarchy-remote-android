@@ -1,0 +1,244 @@
+package org.omarchyremote
+
+import android.Manifest
+import android.content.ClipboardManager
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Bundle
+import android.provider.OpenableColumns
+import android.provider.Settings
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.ContextCompat
+import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import kotlinx.coroutines.delay
+
+class MainActivity : ComponentActivity() {
+
+    private val requestCamera = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted -> cameraGranted = granted }
+
+    private val requestNotifications = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { }
+
+    private var cameraGranted = false
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        installSplashScreen()
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+
+        cameraGranted = ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) ==
+            PackageManager.PERMISSION_GRANTED
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            requestNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+
+        setContent {
+            OmarchyRemoteTheme {
+                var splashDone by remember { mutableStateOf(false) }
+
+                App(
+                    cameraGranted = cameraGranted,
+                    requestCamera = {
+                        if (!cameraGranted) requestCamera.launch(Manifest.permission.CAMERA)
+                    },
+                )
+
+                if (!splashDone) {
+                    OmarchySplash(onFinished = { splashDone = true })
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun App(
+    cameraGranted: Boolean,
+    requestCamera: () -> Unit,
+) {
+    val context = LocalContext.current
+    val activity = context as? ComponentActivity
+    val viewModel: RemoteViewModel = viewModel()
+    val state by viewModel.state.collectAsStateWithLifecycle()
+
+    var pairing by remember { mutableStateOf(PairingStore.load(context)) }
+    var pairingExpired by remember { mutableStateOf(false) }
+    var connecting by remember { mutableStateOf(false) }
+
+    // The listener needs access before it can forward anything.
+    var notifyAccess by remember { mutableStateOf(hasNotificationAccess(context)) }
+
+    val filePicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            val resolver = context.contentResolver
+            var name = "file"
+            val mime = resolver.getType(uri) ?: "application/octet-stream"
+            resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    if (index >= 0) name = cursor.getString(index) ?: name
+                }
+            }
+            viewModel.uploadFile(uri, name, mime)
+        }
+    }
+
+    LaunchedEffect(pairing) {
+        val current = pairing
+        if (current != null) {
+            connecting = true
+            viewModel.attach(current)
+        } else {
+            viewModel.detach()
+            NotificationBridge.client = null
+            RemoteActions.client = null
+            MediaNotificationService.stop(context)
+        }
+    }
+
+    // Hand the live client to the notification listener and lock-screen service.
+    LaunchedEffect(state.connected, pairing) {
+        val target = pairing
+        if (target != null && state.connected) {
+            val client = RemoteClient(target)
+            NotificationBridge.client = client
+            RemoteActions.client = client
+        }
+    }
+
+    // Once the first state arrives, leave the connecting screen.
+    LaunchedEffect(state.connected, state.error, state.pairingExpired) {
+        if (connecting && (state.connected || state.error != null || state.pairingExpired)) {
+            delay(350)
+            connecting = false
+        }
+    }
+
+    // Mirror the current track into the system media session (lock screen).
+    LaunchedEffect(state.player, state.artwork, state.connected) {
+        if (!state.connected) {
+            MediaNotificationService.stop(context)
+            return@LaunchedEffect
+        }
+        val player = state.player
+        if (player == null) {
+            MediaNotificationService.stop(context)
+        } else {
+            MediaNotificationService.update(
+                context,
+                NowPlaying(
+                    title = player.title,
+                    artist = player.artist,
+                    isPlaying = player.isPlaying,
+                    positionMs = player.positionMs,
+                    lengthMs = player.lengthMs,
+                    artwork = state.artwork,
+                ),
+            )
+        }
+    }
+
+    LaunchedEffect(state.pairingExpired) {
+        if (state.pairingExpired) {
+            PairingStore.clear(context)
+            pairingExpired = true
+            pairing = null
+        }
+    }
+
+    if (pairing != null && connecting) {
+        ConnectingScreen()
+        return
+    }
+
+    val active = pairing
+    if (active == null) {
+        PairScreen(
+            cameraGranted = cameraGranted,
+            requestCamera = requestCamera,
+            onPaired = { scanned ->
+                PairingStore.save(context, scanned)
+                pairingExpired = false
+                pairing = scanned
+            },
+            expired = pairingExpired,
+        )
+        return
+    }
+
+    RemoteScreen(
+        pairing = active,
+        state = state,
+        onPlayPause = { viewModel.media("playpause") },
+        onNext = { viewModel.media("next") },
+        onPrevious = { viewModel.media("previous") },
+        onSeek = { viewModel.seekTo(it) },
+        onVolumeUp = { viewModel.volume("up") },
+        onVolumeDown = { viewModel.volume("down") },
+        onMute = { viewModel.volume("mute") },
+        onVolumeSet = { viewModel.volume("set", it) },
+        onPaste = {
+            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+            val text = clipboard?.primaryClip?.takeIf { it.itemCount > 0 }
+                ?.getItemAt(0)?.coerceToText(context)?.toString()
+            viewModel.sendClipboard(text ?: "")
+        },
+        onUpload = { filePicker.launch(arrayOf("*/*")) },
+        onSelectPlayer = { viewModel.selectPlayer(it) },
+        onReply = { key, text -> NotificationBridge.get()?.reply(key, text) },
+        onMarkRead = { key -> NotificationBridge.get()?.markRead(key) },
+        onUnpair = {
+            viewModel.disconnect {
+                PairingStore.clear(context)
+                NotificationBridge.client = null
+                RemoteActions.client = null
+                MediaNotificationService.stop(context)
+                pairing = null
+            }
+        },
+    )
+
+    // First-run nudge toward the notification listener permission.
+    if (!notifyAccess) {
+        LaunchedEffect(Unit) {
+            runCatching {
+                activity?.startActivity(
+                    Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
+                )
+            }
+            notifyAccess = true
+        }
+    }
+}
+
+private fun hasNotificationAccess(context: Context): Boolean {
+    val enabled = Settings.Secure.getString(
+        context.contentResolver,
+        "enabled_notification_listeners",
+    ) ?: return false
+    val component = ComponentName(context, NotifyListener::class.java)
+    return enabled.split(":").any { ComponentName.unflattenFromString(it) == component }
+}

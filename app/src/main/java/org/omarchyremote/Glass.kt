@@ -1,8 +1,8 @@
-package dev.yhcramo.omarchyremote
+package org.omarchyremote
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -57,6 +57,7 @@ fun GlassIconButton(
     icon: String,
     contentDescription: String,
     onClick: () -> Unit,
+    onLongClick: (() -> Unit)? = null,
     enabled: Boolean = true,
     size: Dp = 52.dp,
     iconSize: Dp = 22.dp,
@@ -95,7 +96,12 @@ fun GlassIconButton(
                 ),
                 shape = shape,
             )
-            .clickable(enabled = enabled, role = Role.Button, onClick = onClick),
+            .combinedClickable(
+                enabled = enabled,
+                role = Role.Button,
+                onClick = onClick,
+                onLongClick = onLongClick,
+            ),
     ) {
         // Specular streak across the top third.
         Box(

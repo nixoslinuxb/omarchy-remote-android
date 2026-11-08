@@ -1,4 +1,4 @@
-package dev.yhcramo.omarchyremote
+package org.omarchyremote
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween

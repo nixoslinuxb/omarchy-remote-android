@@ -1,0 +1,636 @@
+package org.omarchyremote
+
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlin.math.abs
+
+@Composable
+fun RemoteScreen(
+    pairing: Pairing,
+    state: RemoteUiState,
+    onPlayPause: () -> Unit,
+    onNext: () -> Unit,
+    onPrevious: () -> Unit,
+    onSeek: (Long) -> Unit,
+    onVolumeUp: () -> Unit,
+    onVolumeDown: () -> Unit,
+    onMute: () -> Unit,
+    onVolumeSet: (Int) -> Unit,
+    onPaste: () -> Unit,
+    onUpload: () -> Unit,
+    onSelectPlayer: (String) -> Unit,
+    onReply: (String, String) -> Unit,
+    onMarkRead: (String) -> Unit,
+    onUnpair: () -> Unit,
+) {
+    val player = state.player
+    var replyTo by remember { mutableStateOf<PhoneNotification?>(null) }
+    var islandExpanded by remember { mutableStateOf(false) }
+
+    Box(Modifier.fillMaxSize()) {
+        LiquidBackdrop()
+
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .windowInsetsPadding(WindowInsets.safeDrawing)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp, vertical = 8.dp),
+        ) {
+            // --- Connection strip ---------------------------------------------
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    Modifier
+                        .size(8.dp)
+                        .background(
+                            if (state.connected) OmarchyForeground else OmarchyUrgent,
+                            RoundedCornerShape(4.dp),
+                        )
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = when {
+                        state.pairingExpired -> "Pairing expired"
+                        state.disconnected -> "Computer stopped the session"
+                        state.connected -> "Connected to ${pairing.host}"
+                        else -> state.error ?: "Connecting…"
+                    },
+                    color = if (state.connected) OmarchyMuted else OmarchyUrgent,
+                    fontSize = 12.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                GlassIconButton(
+                    icon = "unpair",
+                    contentDescription = "Disconnect and unpair",
+                    onClick = onUnpair,
+                    size = 40.dp,
+                    iconSize = 17.dp,
+                )
+            }
+
+            // --- Player picker ------------------------------------------------
+            if (state.players.size > 1) {
+                Spacer(Modifier.height(8.dp))
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    state.players.forEach { choice ->
+                        PlayerRow(choice = choice, onClick = { onSelectPlayer(choice.id) })
+                    }
+                }
+            }
+
+            // --- Dynamic island ------------------------------------------------
+            Spacer(Modifier.height(10.dp))
+            DynamicIsland(
+                player = player,
+                artwork = state.artwork,
+                expanded = islandExpanded,
+                onToggleExpand = { islandExpanded = !islandExpanded },
+                onPlayPause = onPlayPause,
+                onNext = onNext,
+                onPrevious = onPrevious,
+            )
+
+            // --- Artwork with swipe gestures -----------------------------------
+            Spacer(Modifier.height(12.dp))
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(1f)
+                    .glassPanel(RoundedCornerShape(30.dp))
+                    .pointerInput(player?.title) {
+                        var totalX = 0f
+                        detectDragGesturesAfterLongPress(
+                            onDragStart = { totalX = 0f },
+                            onDragEnd = {
+                                // Hold and drag right goes back, left goes forward.
+                                if (abs(totalX) > size.width * 0.18f) {
+                                    if (totalX > 0) onPrevious() else onNext()
+                                }
+                                totalX = 0f
+                            },
+                            onDragCancel = { totalX = 0f },
+                            onDrag = { change, dragAmount ->
+                                change.consume()
+                                totalX += dragAmount.x
+                            },
+                        )
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                val art = state.artwork
+                if (art != null) {
+                    Image(
+                        bitmap = art.asImageBitmap(),
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(30.dp)),
+                    )
+                } else {
+                    AssetIcon(
+                        name = "play",
+                        tint = OmarchyMuted.copy(alpha = 0.30f),
+                        contentDescription = null,
+                        modifier = Modifier.size(72.dp),
+                    )
+                }
+            }
+
+            // --- Track ---------------------------------------------------------
+            Spacer(Modifier.height(14.dp))
+            Text(
+                text = when {
+                    player == null -> "Nothing playing"
+                    player.title.isBlank() -> "Unknown track"
+                    else -> player.title
+                },
+                color = OmarchyForeground,
+                fontSize = 19.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Text(
+                text = listOfNotNull(
+                    player?.artist?.takeIf { it.isNotBlank() },
+                    player?.album?.takeIf { it.isNotBlank() },
+                ).joinToString(" · "),
+                color = OmarchyMuted,
+                fontSize = 13.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.fillMaxWidth(),
+            )
+
+            Spacer(Modifier.height(10.dp))
+
+            // --- Seek slider (the rewind/forward buttons are gone) -------------
+            SeekBar(
+                positionMs = player?.positionMs ?: 0,
+                lengthMs = player?.lengthMs ?: 0,
+                enabled = player != null && (player.lengthMs > 0),
+                onSeek = onSeek,
+            )
+
+            Spacer(Modifier.height(6.dp))
+
+            // --- Transport -----------------------------------------------------
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                GlassIconButton(
+                    icon = "previous",
+                    contentDescription = "Previous track",
+                    onClick = onPrevious,
+                    enabled = player?.canPrevious == true,
+                    size = 52.dp,
+                    iconSize = 21.dp,
+                )
+                Spacer(Modifier.width(14.dp))
+                GlassIconButton(
+                    icon = if (player?.isPlaying == true) "pause" else "play",
+                    contentDescription = if (player?.isPlaying == true) "Pause" else "Play",
+                    onClick = onPlayPause,
+                    enabled = player != null && !state.busy,
+                    size = 76.dp,
+                    iconSize = 32.dp,
+                    emphasised = true,
+                )
+                Spacer(Modifier.width(14.dp))
+                GlassIconButton(
+                    icon = "next",
+                    contentDescription = "Next track",
+                    onClick = onNext,
+                    enabled = player?.canNext == true,
+                    size = 52.dp,
+                    iconSize = 21.dp,
+                )
+            }
+
+            Spacer(Modifier.height(10.dp))
+
+            // --- Volume: tap steps, long-press mutes ---------------------------
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                GlassIconButton(
+                    icon = "volume-down",
+                    contentDescription = "Volume down (hold to mute)",
+                    onClick = onVolumeDown,
+                    onLongClick = onMute,
+                    size = 44.dp,
+                    iconSize = 18.dp,
+                )
+
+                var slider by remember(state.volume, state.muted) {
+                    mutableStateOf(state.volume.toFloat())
+                }
+                Slider(
+                    value = slider,
+                    onValueChange = { slider = it },
+                    onValueChangeFinished = { onVolumeSet(slider.toInt().coerceIn(0, 150)) },
+                    valueRange = 0f..150f,
+                    colors = SliderDefaults.colors(
+                        thumbColor = OmarchyForeground,
+                        activeTrackColor = OmarchyForeground.copy(alpha = 0.85f),
+                        inactiveTrackColor = OmarchyBorder,
+                    ),
+                    modifier = Modifier.weight(1f).padding(horizontal = 6.dp),
+                )
+
+                Text(
+                    text = if (state.muted) "Muted" else "${state.volume}%",
+                    color = OmarchyMuted,
+                    fontSize = 12.sp,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.width(48.dp),
+                )
+
+                GlassIconButton(
+                    icon = "volume-up",
+                    contentDescription = "Volume up (hold to mute)",
+                    onClick = onVolumeUp,
+                    onLongClick = onMute,
+                    size = 44.dp,
+                    iconSize = 18.dp,
+                )
+            }
+
+            Spacer(Modifier.height(10.dp))
+
+            // --- Clipboard and files -------------------------------------------
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.Center,
+            ) {
+                GlassIconButton(
+                    icon = "clipboard",
+                    contentDescription = "Send clipboard to computer",
+                    onClick = onPaste,
+                    size = 50.dp,
+                    iconSize = 20.dp,
+                )
+                Spacer(Modifier.width(14.dp))
+                GlassIconButton(
+                    icon = "upload",
+                    contentDescription = "Send a file or photo to computer",
+                    onClick = onUpload,
+                    size = 50.dp,
+                    iconSize = 20.dp,
+                )
+            }
+
+            // --- Notifications from this phone ---------------------------------
+            if (state.notifications.isNotEmpty()) {
+                Spacer(Modifier.height(16.dp))
+                Text(
+                    "MESSAGES",
+                    color = OmarchyMuted,
+                    fontSize = 11.sp,
+                    letterSpacing = 1.2.sp,
+                )
+                Spacer(Modifier.height(6.dp))
+                state.notifications.forEach { item ->
+                    NotificationRow(
+                        item = item,
+                        onReply = { replyTo = item },
+                        onRead = { onMarkRead(item.key) },
+                    )
+                    Spacer(Modifier.height(6.dp))
+                }
+            }
+
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = state.notice.orEmpty(),
+                color = OmarchyMuted,
+                fontSize = 12.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(Modifier.height(16.dp))
+        }
+    }
+
+    replyTo?.let { target ->
+        ReplyDialog(
+            target = target,
+            onDismiss = { replyTo = null },
+            onSend = { text ->
+                onReply(target.key, text)
+                replyTo = null
+            },
+        )
+    }
+}
+
+@Composable
+private fun ReplyDialog(
+    target: PhoneNotification,
+    onDismiss: () -> Unit,
+    onSend: (String) -> Unit,
+) {
+    var text by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                target.title.ifBlank { target.app },
+                color = OmarchyForeground,
+                fontSize = 16.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        },
+        text = {
+            OutlinedTextField(
+                value = text,
+                onValueChange = { text = it },
+                placeholder = { Text("Reply…", color = OmarchyMuted) },
+                minLines = 2,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        },
+        confirmButton = {
+            TextButton(onClick = { onSend(text) }, enabled = text.isNotBlank()) {
+                Text("Send", color = OmarchyForeground)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel", color = OmarchyMuted) }
+        },
+        containerColor = OmarchySurface,
+    )
+}
+
+@Composable
+private fun NotificationRow(
+    item: PhoneNotification,
+    onReply: () -> Unit,
+    onRead: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .glassPanel(RoundedCornerShape(18.dp))
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(
+                item.title.ifBlank { item.app },
+                color = OmarchyForeground,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                item.text,
+                color = OmarchyMuted,
+                fontSize = 12.sp,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Spacer(Modifier.width(8.dp))
+        GlassIconButton(
+            icon = "reply",
+            contentDescription = "Reply",
+            onClick = onReply,
+            size = 38.dp,
+            iconSize = 16.dp,
+        )
+        Spacer(Modifier.width(6.dp))
+        GlassIconButton(
+            icon = "check",
+            contentDescription = "Mark as read",
+            onClick = onRead,
+            size = 38.dp,
+            iconSize = 16.dp,
+        )
+    }
+}
+
+@Composable
+private fun PlayerRow(choice: PlayerChoice, onClick: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .glassPanel(RoundedCornerShape(16.dp))
+            .combinedClickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            Modifier
+                .size(7.dp)
+                .background(
+                    if (choice.selected) OmarchyForeground else OmarchyMuted.copy(alpha = 0.4f),
+                    RoundedCornerShape(4.dp),
+                )
+        )
+        Spacer(Modifier.width(9.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                choice.label,
+                color = if (choice.selected) OmarchyForeground else OmarchyMuted,
+                fontSize = 12.sp,
+                fontWeight = if (choice.selected) FontWeight.Bold else FontWeight.Normal,
+            )
+            Text(
+                choice.title.ifBlank { choice.status },
+                color = OmarchyMuted,
+                fontSize = 11.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@Composable
+private fun DynamicIsland(
+    player: PlayerState?,
+    artwork: android.graphics.Bitmap?,
+    expanded: Boolean,
+    onToggleExpand: () -> Unit,
+    onPlayPause: () -> Unit,
+    onNext: () -> Unit,
+    onPrevious: () -> Unit,
+) {
+    val alpha by animateFloatAsState(if (player != null) 1f else 0.55f, tween(220), label = "island")
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .glassPanel(RoundedCornerShape(if (expanded) 26.dp else 22.dp))
+            .combinedClickable(onClick = onToggleExpand)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                Modifier.size(34.dp).clip(RoundedCornerShape(10.dp)),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (artwork != null) {
+                    Image(
+                        bitmap = artwork.asImageBitmap(),
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                } else {
+                    Box(Modifier.fillMaxSize().background(OmarchySurface))
+                }
+            }
+            Spacer(Modifier.width(10.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    player?.title?.takeIf { it.isNotBlank() } ?: "Nothing playing",
+                    color = OmarchyForeground.copy(alpha = alpha),
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    player?.artist.orEmpty(),
+                    color = OmarchyMuted,
+                    fontSize = 10.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            GlassIconButton(
+                icon = if (player?.isPlaying == true) "pause" else "play",
+                contentDescription = "Play or pause",
+                onClick = onPlayPause,
+                enabled = player != null,
+                size = 34.dp,
+                iconSize = 15.dp,
+            )
+        }
+
+        if (expanded) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                GlassIconButton(
+                    icon = "previous",
+                    contentDescription = "Previous",
+                    onClick = onPrevious,
+                    enabled = player?.canPrevious == true,
+                    size = 38.dp,
+                    iconSize = 16.dp,
+                )
+                Spacer(Modifier.width(10.dp))
+                GlassIconButton(
+                    icon = "next",
+                    contentDescription = "Next",
+                    onClick = onNext,
+                    enabled = player?.canNext == true,
+                    size = 38.dp,
+                    iconSize = 16.dp,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SeekBar(
+    positionMs: Long,
+    lengthMs: Long,
+    enabled: Boolean,
+    onSeek: (Long) -> Unit,
+) {
+    var dragging by remember { mutableStateOf(false) }
+    var preview by remember(positionMs) { mutableStateOf(positionMs.toFloat()) }
+
+    Column(Modifier.fillMaxWidth()) {
+        Slider(
+            value = if (dragging) preview else positionMs.toFloat(),
+            onValueChange = {
+                dragging = true
+                preview = it
+            },
+            onValueChangeFinished = {
+                dragging = false
+                onSeek(preview.toLong())
+            },
+            valueRange = 0f..(lengthMs.coerceAtLeast(1).toFloat()),
+            enabled = enabled,
+            colors = SliderDefaults.colors(
+                thumbColor = OmarchyForeground,
+                activeTrackColor = OmarchyForeground.copy(alpha = 0.85f),
+                inactiveTrackColor = OmarchyBorder,
+            ),
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text(clock(positionMs), color = OmarchyMuted, fontSize = 11.sp)
+            Text(clock(lengthMs), color = OmarchyMuted, fontSize = 11.sp)
+        }
+    }
+}
+
+private fun clock(ms: Long): String {
+    if (ms <= 0) return "0:00"
+    val total = ms / 1000
+    return "%d:%02d".format(total / 60, total % 60)
+}

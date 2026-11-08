@@ -22,8 +22,18 @@ Android 16 (API 36) only, written in Kotlin with Jetpack Compose.
 
 ## Features
 
-- Play / pause, next, previous, seek ±10 seconds
-- Volume up / down / mute and a volume slider
+- Play / pause, next, previous, and a **seek slider** with elapsed / total time
+- **Dynamic island** pill with artwork, title and play/pause; tap it to expand
+  previous/next controls
+- Lock-screen and notification-shade media controls (MediaSession)
+- **Swipe on the artwork**: hold, then drag right for the previous track, left
+  for the next one
+- Volume slider; tap the volume icons to step, **long-press either one to mute**
+- **Player picker**: when several players or browser tabs publish media, choose
+  which one the remote drives
+- **Messaging notifications**: forwarded from the phone, with a reply action and
+  a mark-as-read action
+- QR-only pairing; there is no manual link entry
 - Album art, title, artist, album, live playback state
 - **Send clipboard**: one tap copies the phone clipboard onto the computer
 - **Receive clipboard**: when the bar's paste icon is pressed, the next poll puts
@@ -35,6 +45,14 @@ Android 16 (API 36) only, written in Kotlin with Jetpack Compose.
 - QR pairing with a camera scanner and a manual-link fallback (keyboard icon)
 - Certificate pinning: the app trusts exactly the certificate whose SHA-256
   fingerprint came from the QR code
+
+## Notifications
+
+The app uses Android's `NotificationListenerService`, so it can forward messaging
+notifications and reply through the notification's own RemoteInput action. No SMS
+or messaging permission is needed. Grant notification access once on first run.
+
+The computer can silence this forwarding from the bar (the bell icon).
 
 ## Licensing
 

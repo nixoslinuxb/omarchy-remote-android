@@ -20,8 +20,12 @@ Android 16 (API 36) only, written in Kotlin with Jetpack Compose.
 - Volume up / down / mute and a volume slider
 - Album art, title, artist, album, live playback state
 - **Send clipboard**: one tap copies the phone clipboard onto the computer
-- **Send file or photo**: pick any file; images land in `~/Pictures/omarchy-remote/`,
-  everything else in `~/Downloads/omarchy-remote/`
+- **Receive clipboard**: when the bar's paste icon is pressed, the next poll puts
+  the computer's clipboard on the phone (with a short notice)
+- **Send file or photo**: pick any file; it lands in `~/Documents/omarchy-remote/`
+- **Receive files**: files queued on the computer with **Send to phone** are
+  downloaded and saved to `Downloads/OmarchyRemote/` on the phone
+- Large transfers stream in both directions; there is no size limit
 - QR pairing with a camera scanner and a manual-link fallback (keyboard icon)
 - Certificate pinning: the app trusts exactly the certificate whose SHA-256
   fingerprint came from the QR code

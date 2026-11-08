@@ -4,6 +4,8 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.RequestBody
+import okio.source
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -79,6 +81,10 @@ data class PlayerState(
     val hasTrack: Boolean get() = title.isNotBlank()
 }
 
+data class ClipboardOut(val id: Long, val text: String)
+
+data class OutboxItem(val id: String, val name: String, val size: Long)
+
 data class RemoteSnapshot(
     val player: PlayerState?,
     val volume: Int,
@@ -146,13 +152,23 @@ class RemoteClient(private val pairing: Pairing) {
         post("/api/clipboard", JSONObject().put("text", text).toString())
     }
 
-    /** Uploads a file's bytes; the computer writes it into its upload folder. */
-    fun upload(name: String, mime: String, bytes: ByteArray) {
+    /**
+     * Streams a file to the computer without loading it into memory, so there is
+     * no practical size limit; it lands in ~/Documents/omarchy-remote/.
+     */
+    fun upload(name: String, mime: String, length: Long, open: () -> java.io.InputStream) {
         val encoded = java.net.URLEncoder.encode(name, java.nio.charset.StandardCharsets.UTF_8)
+        val body = object : RequestBody() {
+            override fun contentType() = mime.toMediaType()
+            override fun contentLength() = length
+            override fun writeTo(sink: okio.BufferedSink) {
+                open().use { input -> sink.writeAll(input.source()) }
+            }
+        }
         val request = Request.Builder()
             .url("${pairing.baseUrl}/api/upload?name=$encoded")
             .header("X-Token", pairing.token)
-            .post(bytes.toRequestBody(mime.toMediaType()))
+            .post(body)
             .build()
         client.newCall(request).execute().use { response ->
             when {
@@ -160,6 +176,45 @@ class RemoteClient(private val pairing: Pairing) {
                 !response.isSuccessful -> throw IllegalStateException("HTTP ${response.code}")
             }
         }
+    }
+
+    /** Text the computer copied, published when the bar's paste icon is pressed. */
+    fun clipboardOut(): ClipboardOut {
+        val root = JSONObject(get("/api/clipboard/out"))
+        return ClipboardOut(root.optLong("id", 0), root.optString("text", ""))
+    }
+
+    fun outbox(): List<OutboxItem> {
+        val root = JSONObject(get("/api/outbox"))
+        val array = root.optJSONArray("items") ?: return emptyList()
+        val items = ArrayList<OutboxItem>(array.length())
+        for (i in 0 until array.length()) {
+            val entry = array.optJSONObject(i) ?: continue
+            val id = entry.optString("id", "")
+            if (id.isEmpty()) continue
+            items.add(OutboxItem(id, entry.optString("name", id), entry.optLong("size", 0)))
+        }
+        return items
+    }
+
+    /** Streams a queued file straight to a consumer, never buffering it whole. */
+    fun downloadOutbox(item: OutboxItem, sink: (java.io.InputStream, Long) -> Unit) {
+        val encoded = java.net.URLEncoder.encode(item.id, java.nio.charset.StandardCharsets.UTF_8)
+        val request = Request.Builder()
+            .url("${pairing.baseUrl}/api/outbox?id=$encoded")
+            .header("X-Token", pairing.token)
+            .build()
+        client.newCall(request).execute().use { response ->
+            when {
+                response.code == 401 -> throw PairingExpiredException("Pairing expired")
+                !response.isSuccessful -> throw IllegalStateException("HTTP ${response.code}")
+            }
+            response.body.byteStream().use { sink(it, response.body.contentLength()) }
+        }
+    }
+
+    fun ackOutbox(id: String) {
+        post("/api/outbox/ack", JSONObject().put("id", id).toString())
     }
 
     fun artwork(): Bitmap? {

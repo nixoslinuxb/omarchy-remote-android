@@ -36,10 +36,7 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
     private var polling: Job? = null
     private var noticeJob: Job? = null
     private var artworkKey: String? = null
-
-    companion object {
-        private const val MAX_UPLOAD = 512L * 1024 * 1024
-    }
+    private var lastClipboardId: Long = 0
 
     fun attach(pairing: Pairing) {
         client = RemoteClient(pairing)
@@ -82,6 +79,8 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
                 )
             }
             loadArtwork(snapshot.player)
+            syncClipboard(active)
+            syncOutbox(active)
         }.onFailure { error ->
             if (error is PairingExpiredException) {
                 _state.update { it.copy(pairingExpired = true, connected = false) }
@@ -135,19 +134,90 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
         val active = client ?: return
         val resolver = getApplication<Application>().contentResolver
         viewModelScope.launch {
-            showNotice("Sending…")
+            showNotice("Sending $name…")
             val result = withContext(Dispatchers.IO) {
                 runCatching {
-                    val bytes = resolver.openInputStream(uri)?.use { it.readBytes() }
-                        ?: error("Cannot read file")
-                    if (bytes.size > MAX_UPLOAD) error("File is larger than 512 MB")
-                    active.upload(name, mime, bytes)
+                    val length = resolver.openAssetFileDescriptor(uri, "r")?.use { it.length } ?: -1L
+                    active.upload(name, mime, length) {
+                        resolver.openInputStream(uri) ?: error("Cannot read file")
+                    }
                     name
                 }
             }
             result.onSuccess { showNotice("Sent $it") }
                 .onFailure { handleFailure(it) }
         }
+    }
+
+    /** Pulls text the computer published and puts it on this phone's clipboard. */
+    private suspend fun syncClipboard(active: RemoteClient) {
+        val incoming = withContext(Dispatchers.IO) {
+            runCatching { active.clipboardOut() }.getOrNull()
+        } ?: return
+        if (incoming.id == 0L || incoming.id == lastClipboardId || incoming.text.isEmpty()) return
+        lastClipboardId = incoming.id
+        val clipboard = getApplication<Application>()
+            .getSystemService(android.content.ClipboardManager::class.java)
+        clipboard?.setPrimaryClip(
+            android.content.ClipData.newPlainText("Omarchy Remote", incoming.text)
+        )
+        showNotice("Clipboard received")
+    }
+
+    /** Receives files the computer queued with "Send to phone". */
+    private suspend fun syncOutbox(active: RemoteClient) {
+        val items = withContext(Dispatchers.IO) {
+            runCatching { active.outbox() }.getOrNull()
+        } ?: return
+        if (items.isEmpty()) return
+        val context = getApplication<Application>()
+        for (item in items) {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    saveToDownloads(context, item) { sink -> active.downloadOutbox(item, sink) }
+                    active.ackOutbox(item.id)
+                    item.name
+                }
+            }
+            result.onSuccess { showNotice("Received $it") }
+                .onFailure { showNotice(it.message ?: "Receive failed") }
+        }
+    }
+
+    private fun saveToDownloads(
+        context: Application,
+        item: OutboxItem,
+        fetch: (sink: (java.io.InputStream, Long) -> Unit) -> Unit,
+    ) {
+        val resolver = context.contentResolver
+        val values = android.content.ContentValues().apply {
+            put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, item.name)
+            put(android.provider.MediaStore.MediaColumns.MIME_TYPE, mimeFor(item.name))
+            put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH,
+                android.os.Environment.DIRECTORY_DOWNLOADS + "/OmarchyRemote")
+            put(android.provider.MediaStore.MediaColumns.IS_PENDING, 1)
+        }
+        val uri = resolver.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+            ?: error("Cannot create file")
+        try {
+            fetch { input, _ ->
+                resolver.openOutputStream(uri)?.use { output ->
+                    input.copyTo(output, 65536)
+                } ?: error("Cannot open output")
+            }
+            values.clear()
+            values.put(android.provider.MediaStore.MediaColumns.IS_PENDING, 0)
+            resolver.update(uri, values, null, null)
+        } catch (error: Throwable) {
+            resolver.delete(uri, null, null)
+            throw error
+        }
+    }
+
+    private fun mimeFor(name: String): String {
+        val ext = name.substringAfterLast('.', "").lowercase()
+        return android.webkit.MimeTypeMap.getSingleton()
+            .getMimeTypeFromExtension(ext) ?: "application/octet-stream"
     }
 
     private fun handleFailure(error: Throwable) {

@@ -137,9 +137,21 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
             showNotice("Sending $name…")
             val result = withContext(Dispatchers.IO) {
                 runCatching {
-                    val length = resolver.openAssetFileDescriptor(uri, "r")?.use { it.length } ?: -1L
-                    active.upload(name, mime, length) {
-                        resolver.openInputStream(uri) ?: error("Cannot read file")
+                    // The server needs a length, so an unknown size is resolved by
+                    // staging the content in the cache once and streaming from there.
+                    var length = resolver.openAssetFileDescriptor(uri, "r")?.use { it.length } ?: -1L
+                    if (length <= 0) {
+                        length = querySize(resolver, uri)
+                    }
+                    val staged = if (length <= 0) stage(resolver, uri) else null
+                    try {
+                        val size = staged?.length() ?: length
+                        active.upload(name, mime, size) {
+                            if (staged != null) staged.inputStream()
+                            else resolver.openInputStream(uri) ?: error("Cannot read file")
+                        }
+                    } finally {
+                        staged?.delete()
                     }
                     name
                 }
@@ -211,6 +223,38 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
         } catch (error: Throwable) {
             resolver.delete(uri, null, null)
             throw error
+        }
+    }
+
+
+    private fun querySize(resolver: android.content.ContentResolver, uri: android.net.Uri): Long {
+        return try {
+            resolver.query(uri, arrayOf(android.provider.OpenableColumns.SIZE), null, null, null)
+                ?.use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        val index = cursor.getColumnIndex(android.provider.OpenableColumns.SIZE)
+                        if (index >= 0 && !cursor.isNull(index)) cursor.getLong(index) else -1L
+                    } else -1L
+                } ?: -1L
+        } catch (error: Exception) {
+            -1L
+        }
+    }
+
+    private fun stage(
+        resolver: android.content.ContentResolver,
+        uri: android.net.Uri,
+    ): java.io.File? {
+        val dir = getApplication<Application>().cacheDir
+        val file = java.io.File.createTempFile("upload-", ".bin", dir)
+        return try {
+            resolver.openInputStream(uri)?.use { input ->
+                file.outputStream().use { output -> input.copyTo(output, 65536) }
+            } ?: run { file.delete(); null }
+            file
+        } catch (error: Exception) {
+            file.delete()
+            null
         }
     }
 

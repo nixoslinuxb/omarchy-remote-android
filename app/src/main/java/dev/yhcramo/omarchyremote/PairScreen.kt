@@ -11,7 +11,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.OutlinedTextField
@@ -36,6 +39,7 @@ fun PairScreen(
     cameraGranted: Boolean,
     requestCamera: () -> Unit,
     onPaired: (Pairing) -> Unit,
+    expired: Boolean = false,
 ) {
     var scanning by remember { mutableStateOf(false) }
     var manual by remember { mutableStateOf(false) }
@@ -63,6 +67,7 @@ fun PairScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .windowInsetsPadding(WindowInsets.safeDrawing)
                 .padding(horizontal = 24.dp),
             verticalArrangement = Arrangement.Center,
         ) {
@@ -103,6 +108,17 @@ fun PairScreen(
                     lineHeight = 21.sp,
                     textAlign = TextAlign.Center,
                 )
+
+                if (expired) {
+                    Spacer(Modifier.height(16.dp))
+                    Text(
+                        "Pairing expired — the computer restarted. Scan the new QR code.",
+                        color = OmarchyUrgent,
+                        fontSize = 13.sp,
+                        lineHeight = 18.sp,
+                        textAlign = TextAlign.Center,
+                    )
+                }
 
                 Spacer(Modifier.height(26.dp))
 
@@ -201,7 +217,12 @@ private fun ScannerLayer(
     onCancel: () -> Unit,
     onPayload: (String) -> Unit,
 ) {
-    Box(Modifier.fillMaxSize().background(Color.Black)) {
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(Color.Black)
+            .windowInsetsPadding(WindowInsets.safeDrawing)
+    ) {
         if (cameraGranted) {
             QrScanner(onCode = onPayload)
         }

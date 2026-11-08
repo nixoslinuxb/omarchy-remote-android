@@ -170,7 +170,7 @@ class RemoteClient(private val pairing: Pairing) {
             .header("X-Token", pairing.token)
             .post(body)
             .build()
-        client.newCall(request).execute().use { response ->
+        execute(request).use { response ->
             when {
                 response.code == 401 -> throw PairingExpiredException("Pairing expired")
                 !response.isSuccessful -> throw IllegalStateException("HTTP ${response.code}")
@@ -204,7 +204,7 @@ class RemoteClient(private val pairing: Pairing) {
             .url("${pairing.baseUrl}/api/outbox?id=$encoded")
             .header("X-Token", pairing.token)
             .build()
-        client.newCall(request).execute().use { response ->
+        execute(request).use { response ->
             when {
                 response.code == 401 -> throw PairingExpiredException("Pairing expired")
                 !response.isSuccessful -> throw IllegalStateException("HTTP ${response.code}")
@@ -222,7 +222,7 @@ class RemoteClient(private val pairing: Pairing) {
             .url("${pairing.baseUrl}/api/art")
             .header("X-Token", pairing.token)
             .build()
-        client.newCall(request).execute().use { response ->
+        execute(request).use { response ->
             if (response.code == 401) throw PairingExpiredException("Pairing expired")
             if (!response.isSuccessful) return null
             val bytes = response.body.bytes()
@@ -231,11 +231,31 @@ class RemoteClient(private val pairing: Pairing) {
         }
     }
 
-    private fun get(path: String): String {        val request = Request.Builder()
+
+    /**
+     * Runs a request and maps a TLS handshake failure to an expired pairing.
+     * The certificate rotates whenever the service restarts, so a fingerprint
+     * mismatch is exactly the "scan the QR again" case.
+     */
+    private fun execute(request: Request): okhttp3.Response {
+        return try {
+            client.newCall(request).execute()
+        } catch (error: javax.net.ssl.SSLException) {
+            throw PairingExpiredException("Certificate changed")
+        } catch (error: java.io.IOException) {
+            throw IllegalStateException(
+                error.message ?: "Cannot reach the computer",
+                error,
+            )
+        }
+    }
+
+    private fun get(path: String): String {
+        val request = Request.Builder()
             .url(pairing.baseUrl + path)
             .header("X-Token", pairing.token)
             .build()
-        client.newCall(request).execute().use { response ->
+        execute(request).use { response ->
             when {
                 response.code == 401 -> throw PairingExpiredException("Pairing expired")
                 !response.isSuccessful -> throw IllegalStateException("HTTP ${response.code}")
@@ -250,7 +270,7 @@ class RemoteClient(private val pairing: Pairing) {
             .header("X-Token", pairing.token)
             .post(json.toRequestBody(JSON))
             .build()
-        client.newCall(request).execute().use { response ->
+        execute(request).use { response ->
             when {
                 response.code == 401 -> throw PairingExpiredException("Pairing expired")
                 response.code == 409 -> Unit // nothing playing

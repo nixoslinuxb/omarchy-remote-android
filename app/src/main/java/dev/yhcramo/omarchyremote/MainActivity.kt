@@ -72,6 +72,7 @@ private fun App(
     val state by viewModel.state.collectAsStateWithLifecycle()
 
     var pairing by remember { mutableStateOf(PairingStore.load(context)) }
+    var pairingExpired by remember { mutableStateOf(false) }
 
     val filePicker = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument()
@@ -99,6 +100,7 @@ private fun App(
     LaunchedEffect(state.pairingExpired) {
         if (state.pairingExpired) {
             PairingStore.clear(context)
+            pairingExpired = true
             pairing = null
         }
     }
@@ -110,8 +112,10 @@ private fun App(
             requestCamera = requestCamera,
             onPaired = { scanned ->
                 PairingStore.save(context, scanned)
+                pairingExpired = false
                 pairing = scanned
             },
+            expired = pairingExpired,
         )
     } else {
         RemoteScreen(

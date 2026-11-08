@@ -332,6 +332,14 @@ class RemoteClient(private val pairing: Pairing) {
         return out
     }
 
+    fun pointerMove(x: Float, y: Float) {
+        post("/api/pointer", JSONObject().put("op", "move").put("x", x.toDouble()).put("y", y.toDouble()).toString())
+    }
+
+    fun pointerClick(button: String) {
+        post("/api/pointer", JSONObject().put("op", "click").put("button", button).toString())
+    }
+
     fun ackOutbox(id: String) {
         post("/api/outbox/ack", JSONObject().put("id", id).toString())
     }

@@ -49,6 +49,11 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
     private var lastClipboardId: Long = 0
     private var consecutiveFailures = 0
 
+    /** Pointer traffic is high-frequency and must never queue behind polling. */
+    private val pointerScope = kotlinx.coroutines.CoroutineScope(
+        kotlinx.coroutines.SupervisorJob() + Dispatchers.IO
+    )
+
     fun attach(pairing: Pairing) {
         client = RemoteClient(pairing)
         artworkKey = null
@@ -306,6 +311,16 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun seekTo(positionMs: Long) = command { it.seekTo(positionMs) }
+
+    fun pointerMove(x: Float, y: Float) {
+        val active = client ?: return
+        pointerScope.launch { withContext(Dispatchers.IO) { runCatching { active.pointerMove(x, y) } } }
+    }
+
+    fun pointerClick(button: String) {
+        val active = client ?: return
+        pointerScope.launch { withContext(Dispatchers.IO) { runCatching { active.pointerClick(button) } } }
+    }
 
     fun selectPlayer(id: String) {
         val active = client ?: return

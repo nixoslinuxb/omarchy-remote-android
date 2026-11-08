@@ -33,6 +33,9 @@ Android 16 (API 36) only, written in Kotlin with Jetpack Compose.
   which one the remote drives
 - **Messaging notifications**: forwarded from the phone, with a reply action and
   a mark-as-read action
+- **Trackpad page**: the mouse icon opens a pad where dragging moves the
+  computer's pointer exactly, with left / middle / right click buttons and a
+  back arrow. An edge swipe returns to the previous screen as well.
 - QR-only pairing; there is no manual link entry
 - Album art, title, artist, album, live playback state
 - **Send clipboard**: one tap copies the phone clipboard onto the computer

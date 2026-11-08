@@ -64,6 +64,7 @@ fun RemoteScreen(
     onVolumeSet: (Int) -> Unit,
     onPaste: () -> Unit,
     onUpload: () -> Unit,
+    onOpenMouse: () -> Unit,
     onSelectPlayer: (String) -> Unit,
     onReply: (String, String) -> Unit,
     onMarkRead: (String) -> Unit,
@@ -319,6 +320,14 @@ fun RemoteScreen(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.Center,
             ) {
+                GlassIconButton(
+                    icon = "mouse",
+                    contentDescription = "Mouse and trackpad",
+                    onClick = onOpenMouse,
+                    size = 50.dp,
+                    iconSize = 20.dp,
+                )
+                Spacer(Modifier.width(14.dp))
                 GlassIconButton(
                     icon = "clipboard",
                     contentDescription = "Send clipboard to computer",

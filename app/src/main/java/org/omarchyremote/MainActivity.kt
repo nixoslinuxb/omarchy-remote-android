@@ -94,6 +94,7 @@ private fun App(
     var pairingExpired by remember { mutableStateOf(false) }
     // Set when the computer stopped serving: the phone returns to the QR screen.
     var serviceStopped by remember { mutableStateOf(false) }
+    var showMouse by remember { mutableStateOf(false) }
     var connecting by remember { mutableStateOf(false) }
 
     // The listener needs access before it can forward anything.
@@ -224,6 +225,17 @@ private fun App(
         return
     }
 
+    if (showMouse) {
+        EdgeBackContainer(onBack = { showMouse = false }) {
+            MouseScreen(
+                onMove = { x, y -> viewModel.pointerMove(x, y) },
+                onClick = { button -> viewModel.pointerClick(button) },
+                onBack = { showMouse = false },
+            )
+        }
+        return
+    }
+
     RemoteScreen(
         pairing = active,
         state = state,
@@ -242,6 +254,7 @@ private fun App(
             viewModel.sendClipboard(text ?: "")
         },
         onUpload = { filePicker.launch(arrayOf("*/*")) },
+        onOpenMouse = { showMouse = true },
         onSelectPlayer = { viewModel.selectPlayer(it) },
         onReply = { key, text -> NotificationBridge.get()?.reply(key, text) },
         onMarkRead = { key -> NotificationBridge.get()?.markRead(key) },

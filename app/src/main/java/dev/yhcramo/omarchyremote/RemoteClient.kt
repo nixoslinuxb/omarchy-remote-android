@@ -1,0 +1,244 @@
+package dev.yhcramo.omarchyremote
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONObject
+import java.security.MessageDigest
+import java.security.SecureRandom
+import java.security.cert.CertificateException
+import java.security.cert.X509Certificate
+import java.util.concurrent.TimeUnit
+import javax.net.ssl.SSLContext
+import javax.net.ssl.X509TrustManager
+
+/** A paired computer: where it is, how to reach it, and which certificate to trust. */
+data class Pairing(
+    val host: String,
+    val port: Int,
+    val token: String,
+    val fingerprint: String,
+) {
+    val baseUrl: String get() = "https://$host:$port"
+
+    companion object {
+        /**
+         * Parses the payload the computer encodes in its QR code:
+         *   https://192.168.1.177:8765/#t=<token>&f=<SHA-256 fingerprint>
+         */
+        fun fromQr(payload: String): Pairing? {
+            val trimmed = payload.trim()
+            if (!trimmed.startsWith("https://")) return null
+
+            val withoutScheme = trimmed.removePrefix("https://")
+            val hashIndex = withoutScheme.indexOf('#')
+            val authority = (if (hashIndex >= 0) withoutScheme.substring(0, hashIndex) else withoutScheme)
+                .trimEnd('/')
+            val fragment = if (hashIndex >= 0) withoutScheme.substring(hashIndex + 1) else ""
+
+            val hostPort = authority.substringBefore('/')
+            val host = hostPort.substringBefore(':')
+            val port = hostPort.substringAfter(':', "8765").toIntOrNull() ?: return null
+            if (host.isBlank()) return null
+
+            var token = ""
+            var fingerprint = ""
+            for (part in fragment.split('&')) {
+                val key = part.substringBefore('=', "")
+                val value = part.substringAfter('=', "")
+                when (key) {
+                    "t" -> token = value
+                    "f" -> fingerprint = value
+                }
+            }
+            if (token.isBlank() || fingerprint.isBlank()) return null
+
+            return Pairing(host, port, token, normalizeFingerprint(fingerprint))
+        }
+
+        private fun normalizeFingerprint(value: String): String =
+            value.replace(":", "").replace(" ", "").uppercase()
+    }
+}
+
+/** What the computer reports about the current player. */
+data class PlayerState(
+    val title: String,
+    val artist: String,
+    val album: String,
+    val status: String,
+    val hasArt: Boolean,
+    val canNext: Boolean,
+    val canPrevious: Boolean,
+) {
+    val isPlaying: Boolean get() = status.equals("Playing", ignoreCase = true)
+    val hasTrack: Boolean get() = title.isNotBlank()
+}
+
+data class RemoteSnapshot(
+    val player: PlayerState?,
+    val volume: Int,
+    val muted: Boolean,
+)
+
+/** Any failure that should send the user back to pairing. */
+class PairingExpiredException(message: String) : Exception(message)
+
+class RemoteClient(private val pairing: Pairing) {
+
+    private val client: OkHttpClient = buildClient(pairing.fingerprint)
+
+    private fun buildClient(expectedFingerprint: String): OkHttpClient {
+        val trustManager = FingerprintTrustManager(expectedFingerprint)
+        val sslContext = SSLContext.getInstance("TLS").apply {
+            init(null, arrayOf<X509TrustManager>(trustManager), SecureRandom())
+        }
+        return OkHttpClient.Builder()
+            .sslSocketFactory(sslContext.socketFactory, trustManager)
+            // The certificate carries no SAN for the LAN address; the pin is the
+            // identity check that matters, so hostname matching is deliberate off.
+            .hostnameVerifier { _, _ -> true }
+            .connectTimeout(5, TimeUnit.SECONDS)
+            .readTimeout(8, TimeUnit.SECONDS)
+            .build()
+    }
+
+    fun snapshot(): RemoteSnapshot {
+        val body = get("/api/state")
+        val root = JSONObject(body)
+        val media = root.optJSONObject("media")
+        val playerJson = media?.optJSONObject("player")
+        val player = if (playerJson == null) null else PlayerState(
+            title = playerJson.optString("title", ""),
+            artist = playerJson.optString("artist", ""),
+            album = playerJson.optString("album", ""),
+            status = playerJson.optString("status", "Stopped"),
+            hasArt = playerJson.optBoolean("hasArt", false),
+            canNext = playerJson.optBoolean("canNext", false),
+            canPrevious = playerJson.optBoolean("canPrev", false),
+        )
+        val volumeJson = root.optJSONObject("volume")
+        return RemoteSnapshot(
+            player = player,
+            volume = volumeJson?.optInt("volume", 0) ?: 0,
+            muted = volumeJson?.optBoolean("muted", false) ?: false,
+        )
+    }
+
+    fun media(action: String, seconds: Int? = null) {
+        val payload = JSONObject().put("action", action)
+        if (seconds != null) payload.put("seconds", seconds)
+        post("/api/media", payload.toString())
+    }
+
+    fun volume(action: String, value: Int? = null) {
+        val payload = JSONObject().put("action", action)
+        if (value != null) payload.put("value", value)
+        post("/api/volume", payload.toString())
+    }
+
+    fun artwork(): Bitmap? {
+        val request = Request.Builder()
+            .url("${pairing.baseUrl}/api/art")
+            .header("X-Token", pairing.token)
+            .build()
+        client.newCall(request).execute().use { response ->
+            if (response.code == 401) throw PairingExpiredException("Pairing expired")
+            if (!response.isSuccessful) return null
+            val bytes = response.body.bytes()
+            if (bytes.size > 4 * 1024 * 1024) return null
+            return BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+        }
+    }
+
+    private fun get(path: String): String {
+        val request = Request.Builder()
+            .url(pairing.baseUrl + path)
+            .header("X-Token", pairing.token)
+            .build()
+        client.newCall(request).execute().use { response ->
+            when {
+                response.code == 401 -> throw PairingExpiredException("Pairing expired")
+                !response.isSuccessful -> throw IllegalStateException("HTTP ${response.code}")
+            }
+            return response.body.string()
+        }
+    }
+
+    private fun post(path: String, json: String) {
+        val request = Request.Builder()
+            .url(pairing.baseUrl + path)
+            .header("X-Token", pairing.token)
+            .post(json.toRequestBody(JSON))
+            .build()
+        client.newCall(request).execute().use { response ->
+            when {
+                response.code == 401 -> throw PairingExpiredException("Pairing expired")
+                response.code == 409 -> Unit // nothing playing
+                !response.isSuccessful -> throw IllegalStateException("HTTP ${response.code}")
+            }
+        }
+    }
+
+    companion object {
+        private val JSON = "application/json; charset=utf-8".toMediaType()
+    }
+}
+
+/**
+ * Trusts exactly one certificate: the one whose SHA-256 fingerprint came from
+ * the QR code. This is certificate pinning without a CA.
+ */
+private class FingerprintTrustManager(private val expected: String) : X509TrustManager {
+
+    override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?) {
+        throw CertificateException("Client certificates are not used")
+    }
+
+    override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?) {
+        val certificate = chain?.firstOrNull()
+            ?: throw CertificateException("Empty certificate chain")
+        val actual = MessageDigest.getInstance("SHA-256")
+            .digest(certificate.encoded)
+            .joinToString("") { "%02X".format(it) }
+        if (actual != expected) {
+            throw CertificateException("Certificate fingerprint mismatch")
+        }
+    }
+
+    override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
+}
+
+/** Small helper to keep the pairing between launches. */
+object PairingStore {
+    private const val FILE = "pairing"
+    private const val KEY_HOST = "host"
+    private const val KEY_PORT = "port"
+    private const val KEY_TOKEN = "token"
+    private const val KEY_FINGERPRINT = "fingerprint"
+
+    fun load(context: Context): Pairing? {
+        val prefs = context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
+        val host = prefs.getString(KEY_HOST, null) ?: return null
+        val token = prefs.getString(KEY_TOKEN, null) ?: return null
+        val fingerprint = prefs.getString(KEY_FINGERPRINT, null) ?: return null
+        return Pairing(host, prefs.getInt(KEY_PORT, 8765), token, fingerprint)
+    }
+
+    fun save(context: Context, pairing: Pairing) {
+        context.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit()
+            .putString(KEY_HOST, pairing.host)
+            .putInt(KEY_PORT, pairing.port)
+            .putString(KEY_TOKEN, pairing.token)
+            .putString(KEY_FINGERPRINT, pairing.fingerprint)
+            .apply()
+    }
+
+    fun clear(context: Context) {
+        context.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().clear().apply()
+    }
+}

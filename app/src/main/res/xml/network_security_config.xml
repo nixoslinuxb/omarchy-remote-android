@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <!--
+        The PC serves a self-signed certificate that rotates on every start.
+        Trust is established by pinning the SHA-256 fingerprint from the QR
+        code, not by a public CA, so user-installed CAs are not needed here.
+    -->
+    <base-config cleartextTrafficPermitted="false">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

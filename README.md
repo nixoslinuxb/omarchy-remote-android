@@ -34,8 +34,11 @@ Android 16 (API 36) only, written in Kotlin with Jetpack Compose.
 - **Messaging notifications**: forwarded from the phone, with a reply action and
   a mark-as-read action
 - **Trackpad page**: the mouse icon opens a pad where dragging moves the
-  computer's pointer exactly, with left / middle / right click buttons and a
-  back arrow. An edge swipe returns to the previous screen as well.
+  computer's pointer exactly, with left / middle / right click buttons.
+- **Keyboard on the trackpad page**: the keyboard icon in the top-right opens
+  the phone keyboard and types into the computer's focused window; tap it again
+  to close. Backspace and Return are sent as real keys.
+- The system back gesture (or the ‹ arrow) returns to the remote screen.
 - QR-only pairing; there is no manual link entry
 - Album art, title, artist, album, live playback state
 - **Send clipboard**: one tap copies the phone clipboard onto the computer

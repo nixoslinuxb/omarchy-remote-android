@@ -312,6 +312,23 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
 
     fun seekTo(positionMs: Long) = command { it.seekTo(positionMs) }
 
+    fun loadShortcuts(onDone: (List<Shortcut>) -> Unit = {}) {
+        val active = client ?: return
+        viewModelScope.launch {
+            val items = withContext(Dispatchers.IO) {
+                runCatching { active.shortcuts() }.getOrNull().orEmpty()
+            }
+            onDone(items)
+        }
+    }
+
+    fun runShortcut(id: Int) {
+        val active = client ?: return
+        pointerScope.launch {
+            withContext(Dispatchers.IO) { runCatching { active.runShortcut(id) } }
+        }
+    }
+
     fun pointerMove(x: Float, y: Float) {
         val active = client ?: return
         pointerScope.launch { withContext(Dispatchers.IO) { runCatching { active.pointerMove(x, y) } } }

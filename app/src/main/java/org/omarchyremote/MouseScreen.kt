@@ -48,6 +48,7 @@ fun MouseScreen(
     onClick: (String) -> Unit,
     onType: (String) -> Unit,
     onKey: (String) -> Unit,
+    onOpenShortcuts: () -> Unit,
     onBack: () -> Unit,
 ) {
     var lastX by remember { mutableStateOf(0.5f) }
@@ -98,6 +99,18 @@ fun MouseScreen(
                     fontWeight = FontWeight.SemiBold,
                 )
                 Spacer(Modifier.weight(1f))
+                GlassIconButton(
+                    icon = "command",
+                    contentDescription = "Shortcuts",
+                    onClick = {
+                        keyboardOpen = false
+                        hideIme(view)
+                        onOpenShortcuts()
+                    },
+                    size = 44.dp,
+                    iconSize = 19.dp,
+                )
+                Spacer(Modifier.width(8.dp))
                 GlassIconButton(
                     icon = if (keyboardOpen) "close" else "keyboard",
                     contentDescription = if (keyboardOpen) "Hide keyboard" else "Show keyboard",

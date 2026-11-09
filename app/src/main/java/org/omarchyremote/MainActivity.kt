@@ -96,6 +96,7 @@ private fun App(
     // Set when the computer stopped serving: the phone returns to the QR screen.
     var serviceStopped by remember { mutableStateOf(false) }
     var showMouse by remember { mutableStateOf(false) }
+    var showShortcuts by remember { mutableStateOf(false) }
     var connecting by remember { mutableStateOf(false) }
 
     // The listener needs access before it can forward anything.
@@ -226,6 +227,23 @@ private fun App(
         return
     }
 
+    if (showShortcuts) {
+        val windowView = androidx.compose.ui.platform.LocalView.current
+        BackHandler {
+            hideKeyboard(windowView)
+            showShortcuts = false
+        }
+        ShortcutsScreen(
+            load = { onLoaded -> viewModel.loadShortcuts(onLoaded) },
+            onRun = { id -> viewModel.runShortcut(id) },
+            onBack = {
+                hideKeyboard(windowView)
+                showShortcuts = false
+            },
+        )
+        return
+    }
+
     if (showMouse) {
         val windowView = androidx.compose.ui.platform.LocalView.current
         BackHandler {
@@ -238,6 +256,7 @@ private fun App(
             onClick = { button -> viewModel.pointerClick(button) },
             onType = { text -> viewModel.typeText(text) },
             onKey = { key -> viewModel.typeKey(key) },
+            onOpenShortcuts = { showShortcuts = true },
             onBack = { showMouse = false },
         )
         return

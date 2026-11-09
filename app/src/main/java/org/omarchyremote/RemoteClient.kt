@@ -84,6 +84,8 @@ data class PlayerState(
     val hasTrack: Boolean get() = title.isNotBlank()
 }
 
+data class Shortcut(val id: Int, val keys: String, val description: String)
+
 data class ClipboardOut(val id: Long, val text: String)
 
 data class OutboxItem(val id: String, val name: String, val size: Long)
@@ -330,6 +332,27 @@ class RemoteClient(private val pairing: Pairing) {
             out.add(NotifyAction(kind, key, entry.optString("text", "")))
         }
         return out
+    }
+
+    fun shortcuts(): List<Shortcut> {
+        val root = JSONObject(get("/api/shortcuts"))
+        val array = root.optJSONArray("items") ?: return emptyList()
+        val out = ArrayList<Shortcut>(array.length())
+        for (i in 0 until array.length()) {
+            val entry = array.optJSONObject(i) ?: continue
+            out.add(
+                Shortcut(
+                    id = entry.optInt("id", -1),
+                    keys = entry.optString("keys", ""),
+                    description = entry.optString("description", ""),
+                )
+            )
+        }
+        return out
+    }
+
+    fun runShortcut(id: Int) {
+        post("/api/shortcut", JSONObject().put("id", id).toString())
     }
 
     fun pointerMove(x: Float, y: Float) {

@@ -38,7 +38,9 @@ Android 16 (API 36) only, written in Kotlin with Jetpack Compose.
 - **Keyboard on the trackpad page**: the keyboard icon in the top-right opens
   the phone keyboard and types into the computer's focused window; tap it again
   to close. Backspace and Return are sent as real keys.
-- The system back gesture (or the ‹ arrow) returns to the remote screen.
+- **Shortcuts page**: the ⌘ icon on the trackpad page lists every Omarchy
+  keybinding with a search box; tapping a row runs that chord on the computer.
+- The system back gesture (or the ‹ arrow) returns to the previous screen.
 - QR-only pairing; there is no manual link entry
 - Album art, title, artist, album, live playback state
 - **Send clipboard**: one tap copies the phone clipboard onto the computer

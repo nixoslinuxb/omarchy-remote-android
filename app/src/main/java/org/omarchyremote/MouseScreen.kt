@@ -26,6 +26,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -56,6 +57,15 @@ fun MouseScreen(
     var lastX by remember { mutableStateOf(0.5f) }
     var lastY by remember { mutableStateOf(0.5f) }
     var keyboardOpen by remember { mutableStateOf(false) }
+    val ime = LocalSoftwareKeyboardController.current
+
+    // Closing the strip must also drop the IME, otherwise it lingers over the pad.
+    LaunchedEffect(keyboardOpen) {
+        if (!keyboardOpen) {
+            withFrameNanos { }
+            ime?.hide()
+        }
+    }
 
     Box(Modifier.fillMaxSize()) {
         LiquidBackdrop()
@@ -211,8 +221,14 @@ private fun TypeField(
     val focus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
 
+    // Focus must land after the field is laid out, otherwise requestFocus()
+    // throws and the IME never appears. Two frames plus show() is the reliable
+    // order on Android 12+.
     LaunchedEffect(Unit) {
-        focus.requestFocus()
+        withFrameNanos { }
+        withFrameNanos { }
+        runCatching { focus.requestFocus() }
+        withFrameNanos { }
         keyboard?.show()
     }
 

@@ -3,9 +3,6 @@ package org.omarchyremote
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -27,20 +24,15 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.withFrameNanos
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import kotlinx.coroutines.delay
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -60,14 +52,15 @@ fun MouseScreen(
     var lastX by remember { mutableStateOf(0.5f) }
     var lastY by remember { mutableStateOf(0.5f) }
     var keyboardOpen by remember { mutableStateOf(false) }
-    val ime = LocalSoftwareKeyboardController.current
+    val view = LocalView.current
 
-    // Closing the strip must also drop the IME, otherwise it lingers over the pad.
+    // Closing the keyboard must also drop the IME, otherwise it lingers over the pad.
     LaunchedEffect(keyboardOpen) {
-        if (!keyboardOpen) {
-            withFrameNanos { }
-            ime?.hide()
-        }
+        if (keyboardOpen) return@LaunchedEffect
+        withFrameNanos { }
+        val window = view.context.findActivity()?.window ?: return@LaunchedEffect
+        androidx.core.view.WindowCompat.getInsetsController(window, view)
+            .hide(androidx.core.view.WindowInsetsCompat.Type.ime())
     }
 
     Box(Modifier.fillMaxSize()) {
@@ -143,13 +136,9 @@ fun MouseScreen(
                 )
             }
 
-            // --- Keyboard strip -------------------------------------------------
+            // --- Keyboard: no on-screen field, only the IME ----------------------
             if (keyboardOpen) {
-                Spacer(Modifier.height(8.dp))
-                TypeField(
-                    onType = onType,
-                    onKey = onKey,
-                )
+                KeyboardField(onType = onType, onKey = onKey)
             }
 
             Spacer(Modifier.height(12.dp))
@@ -218,35 +207,17 @@ private fun android.content.Context.findActivity(): android.app.Activity? {
 }
 
 /**
- * Native EditText inside the pad.
- *
- * HyperOS/MIUI ignores Compose's FocusRequester + SoftwareKeyboardController in
- * several situations. A platform EditText with an explicit InputMethodManager
- * showSoftInput() is the reliably working path on those ROMs.
+ * The keyboard strip: an invisible one-pixel field that only exists to give the
+ * IME somewhere to attach. Nothing is drawn on the phone — the characters go
+ * straight to the computer.
  */
 @Composable
-private fun TypeField(
+private fun KeyboardField(
     onType: (String) -> Unit,
     onKey: (String) -> Unit,
 ) {
     val context = LocalContext.current
-    var sent by remember { mutableStateOf("") }
-    var field by remember { mutableStateOf<android.widget.EditText?>(null) }
-
-    fun push(next: String) {
-        if (next == sent) return
-        if (next.startsWith(sent)) {
-            onType(next.substring(sent.length))
-        } else if (sent.startsWith(next)) {
-            repeat(sent.length - next.length) { onKey("BackSpace") }
-        } else {
-            var common = 0
-            while (common < sent.length && common < next.length && sent[common] == next[common]) common++
-            repeat(sent.length - common) { onKey("BackSpace") }
-            if (next.length > common) onType(next.substring(common))
-        }
-        sent = next
-    }
+    var field by remember { mutableStateOf<RemoteKeyField?>(null) }
 
     LaunchedEffect(Unit) {
         withFrameNanos { }
@@ -259,41 +230,16 @@ private fun TypeField(
         }, 120)
     }
 
-    Box(
-        Modifier
-            .fillMaxWidth()
-            .glassPanel(RoundedCornerShape(16.dp))
-            .padding(horizontal = 14.dp, vertical = 8.dp),
-    ) {
-        androidx.compose.ui.viewinterop.AndroidView(
-            factory = { ctx ->
-                android.widget.EditText(ctx).apply {
-                    background = null
-                    setTextColor(0xFFCACCCC.toInt())
-                    setHintTextColor(0xFF707880.toInt())
-                    hint = "Type here — it appears on the computer"
-                    textSize = 15f
-                    isSingleLine = true
-                    imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_SEND
-                    inputType = android.text.InputType.TYPE_CLASS_TEXT
-                    setPadding(0, 0, 0, 0)
-                    setOnEditorActionListener { view, _, _ ->
-                        onKey("Return")
-                        sent = ""
-                        view.setText("")
-                        true
-                    }
-                    addTextChangedListener(object : android.text.TextWatcher {
-                        override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) = Unit
-                        override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) = Unit
-                        override fun afterTextChanged(s: android.text.Editable?) {
-                            push(s?.toString().orEmpty())
-                        }
-                    })
-                    field = this
-                }
-            },
-            modifier = Modifier.fillMaxWidth(),
-        )
-    }
+    androidx.compose.ui.viewinterop.AndroidView(
+        factory = { ctx ->
+            RemoteKeyField(ctx).apply {
+                this.onText = onType
+                this.onKey = onKey
+                field = this
+            }
+        },
+        modifier = Modifier
+            .size(1.dp)
+            .alpha(0f),
+    )
 }

@@ -11,6 +11,7 @@ import android.os.Bundle
 import android.provider.OpenableColumns
 import android.provider.Settings
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -226,13 +227,12 @@ private fun App(
     }
 
     if (showMouse) {
-        EdgeBackContainer(onBack = { showMouse = false }) {
-            MouseScreen(
-                onMove = { x, y -> viewModel.pointerMove(x, y) },
-                onClick = { button -> viewModel.pointerClick(button) },
-                onBack = { showMouse = false },
-            )
-        }
+        BackHandler { showMouse = false }
+        MouseScreen(
+            onMove = { x, y -> viewModel.pointerMove(x, y) },
+            onClick = { button -> viewModel.pointerClick(button) },
+            onBack = { showMouse = false },
+        )
         return
     }
 

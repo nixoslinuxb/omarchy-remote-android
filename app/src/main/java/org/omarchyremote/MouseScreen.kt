@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -32,7 +31,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlin.math.abs
 
 /**
  * Trackpad page: the empty area maps the finger position onto the computer's
@@ -163,40 +161,5 @@ private fun ClickButton(label: String, onClick: () -> Unit) {
                 .background(OmarchyForeground, RoundedCornerShape(6.dp))
                 .padding(horizontal = 4.dp, vertical = 1.dp),
         )
-    }
-}
-
-/**
- * Two invisible edge strips: a horizontal drag that starts inside one goes back.
- * Strips instead of a full-screen detector, so the trackpad keeps its gestures.
- */
-@Composable
-fun EdgeBackContainer(onBack: () -> Unit, content: @Composable () -> Unit) {
-    Box(Modifier.fillMaxSize()) {
-        content()
-
-        val strips = listOf(true, false)
-        strips.forEach { left ->
-            Box(
-                Modifier
-                    .align(if (left) Alignment.CenterStart else Alignment.CenterEnd)
-                    .fillMaxHeight()
-                    .width(22.dp)
-                    .pointerInput(left) {
-                        var startX = 0f
-                        detectDragGestures(
-                            onDragStart = { startX = it.x },
-                            onDrag = { change, _ ->
-                                change.consume()
-                                val travelled = change.position.x - startX
-                                val inward = if (left) travelled else -travelled
-                                if (inward > size.width * 4f) {
-                                    onBack()
-                                }
-                            },
-                        )
-                    }
-            )
-        }
     }
 }

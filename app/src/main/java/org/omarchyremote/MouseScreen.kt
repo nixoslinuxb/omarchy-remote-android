@@ -27,6 +27,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -35,6 +36,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import kotlinx.coroutines.delay
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -204,6 +206,16 @@ private fun ClickButton(label: String, onClick: () -> Unit) {
     }
 }
 
+/** Compose wraps the Activity in ContextThemeWrapper layers; unwrap to reach it. */
+private fun android.content.Context.findActivity(): android.app.Activity? {
+    var context = this
+    while (context is android.content.ContextWrapper) {
+        if (context is android.app.Activity) return context
+        context = context.baseContext
+    }
+    return context as? android.app.Activity
+}
+
 /**
  * Text field that mirrors what you type onto the computer.
  *
@@ -220,16 +232,33 @@ private fun TypeField(
     var text by remember { mutableStateOf("") }
     val focus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
+    val view = LocalView.current
 
-    // Focus must land after the field is laid out, otherwise requestFocus()
-    // throws and the IME never appears. Two frames plus show() is the reliable
-    // order on Android 12+.
+    // MIUI/HyperOS frequently ignores FocusRequester + keyboard.show(). Asking the
+    // window's insets controller directly, and retrying for a moment, is what
+    // actually raises the IME on those ROMs.
     LaunchedEffect(Unit) {
-        withFrameNanos { }
         withFrameNanos { }
         runCatching { focus.requestFocus() }
         withFrameNanos { }
-        keyboard?.show()
+
+        val window = view.context.findActivity()?.window
+        val controller = window?.let {
+            androidx.core.view.WindowCompat.getInsetsController(it, view)
+        }
+
+        repeat(8) { attempt ->
+            if (attempt == 2 || attempt == 5) runCatching { focus.requestFocus() }
+            if (controller != null) {
+                controller.show(androidx.core.view.WindowInsetsCompat.Type.ime())
+            } else {
+                keyboard?.show()
+            }
+            delay(120)
+            val visible = androidx.core.view.ViewCompat.getRootWindowInsets(view)
+                ?.isVisible(androidx.core.view.WindowInsetsCompat.Type.ime()) == true
+            if (visible) return@LaunchedEffect
+        }
     }
 
     fun push(next: String) {

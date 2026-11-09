@@ -217,7 +217,10 @@ fun RemoteScreen(
             // Only browsers and players that actually implement MPRIS seeking
             // get a bar; Firefox reports CanSeek but keeps Position at 0, so a
             // bar there would be a lie.
-            val seekable = player != null && player.canSeek && player.lengthMs > 0
+            // Some players omit the duration while playing and report it only
+            // when paused. Seeking still works, so the bar is shown whenever the
+            // player advertises CanSeek; SeekBar supplies a fallback span.
+            val seekable = player != null && player.canSeek
             if (seekable) {
                 SeekBar(
                     positionMs = player.positionMs,
@@ -615,16 +618,31 @@ private fun SeekBar(
 ) {
     var dragging by remember { mutableStateOf(false) }
     var preview by remember { mutableStateOf(positionMs.toFloat()) }
+    // Where we asked the player to go. Held until the player reports a position
+    // near it, so the thumb does not snap back to the old spot while the seek
+    // travels.
+    var requested by remember { mutableStateOf<Long?>(null) }
 
-    // The poller refreshes the position every second. Sync only between drags,
-    // otherwise the thumb is yanked back under the finger mid-gesture and the
-    // slider feels broken.
     LaunchedEffect(positionMs, lengthMs, dragging) {
-        if (!dragging) preview = positionMs.toFloat()
+        if (dragging) return@LaunchedEffect
+        val target = requested
+        if (target != null) {
+            if (kotlin.math.abs(positionMs - target) < 2_500) requested = null
+            else return@LaunchedEffect
+        }
+        preview = positionMs.toFloat()
     }
 
-    // Streams and some browser tabs report no length; still allow dragging by
-    // giving the bar a sensible span beyond the current position.
+    // A seek that never lands must not pin the thumb forever.
+    LaunchedEffect(requested) {
+        if (requested == null) return@LaunchedEffect
+        kotlinx.coroutines.delay(4000)
+        requested = null
+        preview = positionMs.toFloat()
+    }
+
+    // Prefer the real duration; fall back to a span beyond the current position
+    // only when the player does not publish one.
     val range = if (lengthMs > 0) lengthMs.toFloat()
     else (positionMs + 120_000L).coerceAtLeast(120_000L).toFloat()
 
@@ -637,7 +655,9 @@ private fun SeekBar(
             },
             onValueChangeFinished = {
                 dragging = false
-                onSeek(preview.toLong())
+                val target = preview.toLong().coerceIn(0L, range.toLong())
+                requested = target
+                onSeek(target)
             },
             valueRange = 0f..range,
             enabled = enabled,
@@ -649,7 +669,8 @@ private fun SeekBar(
             modifier = Modifier.fillMaxWidth().height(36.dp),
         )
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(clock(positionMs), color = OmarchyMuted, fontSize = 11.sp)
+            Text(clock(if (dragging || requested != null) preview.toLong() else positionMs),
+                 color = OmarchyMuted, fontSize = 11.sp)
             Text(clock(lengthMs), color = OmarchyMuted, fontSize = 11.sp)
         }
     }

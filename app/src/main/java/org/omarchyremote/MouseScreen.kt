@@ -35,6 +35,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import kotlinx.coroutines.delay
 import androidx.compose.ui.text.TextStyle
@@ -217,98 +218,82 @@ private fun android.content.Context.findActivity(): android.app.Activity? {
 }
 
 /**
- * Text field that mirrors what you type onto the computer.
+ * Native EditText inside the pad.
  *
- * Each edit is turned into the smallest key sequence: appended text is typed,
- * deletions become BackSpace presses, and an edit in the middle (rare while
- * filling an empty box on the computer) replays the whole field.
+ * HyperOS/MIUI ignores Compose's FocusRequester + SoftwareKeyboardController in
+ * several situations. A platform EditText with an explicit InputMethodManager
+ * showSoftInput() is the reliably working path on those ROMs.
  */
 @Composable
 private fun TypeField(
     onType: (String) -> Unit,
     onKey: (String) -> Unit,
 ) {
+    val context = LocalContext.current
     var sent by remember { mutableStateOf("") }
-    var text by remember { mutableStateOf("") }
-    val focus = remember { FocusRequester() }
-    val keyboard = LocalSoftwareKeyboardController.current
-    val view = LocalView.current
-
-    // MIUI/HyperOS frequently ignores FocusRequester + keyboard.show(). Asking the
-    // window's insets controller directly, and retrying for a moment, is what
-    // actually raises the IME on those ROMs.
-    LaunchedEffect(Unit) {
-        withFrameNanos { }
-        runCatching { focus.requestFocus() }
-        withFrameNanos { }
-
-        val window = view.context.findActivity()?.window
-        val controller = window?.let {
-            androidx.core.view.WindowCompat.getInsetsController(it, view)
-        }
-
-        repeat(8) { attempt ->
-            if (attempt == 2 || attempt == 5) runCatching { focus.requestFocus() }
-            if (controller != null) {
-                controller.show(androidx.core.view.WindowInsetsCompat.Type.ime())
-            } else {
-                keyboard?.show()
-            }
-            delay(120)
-            val visible = androidx.core.view.ViewCompat.getRootWindowInsets(view)
-                ?.isVisible(androidx.core.view.WindowInsetsCompat.Type.ime()) == true
-            if (visible) return@LaunchedEffect
-        }
-    }
+    var field by remember { mutableStateOf<android.widget.EditText?>(null) }
 
     fun push(next: String) {
         if (next == sent) return
-
-        // Fast path: typing at the end and deleting at the end.
         if (next.startsWith(sent)) {
             onType(next.substring(sent.length))
         } else if (sent.startsWith(next)) {
             repeat(sent.length - next.length) { onKey("BackSpace") }
         } else {
             var common = 0
-            while (common < sent.length && common < next.length &&
-                sent[common] == next[common]
-            ) common++
+            while (common < sent.length && common < next.length && sent[common] == next[common]) common++
             repeat(sent.length - common) { onKey("BackSpace") }
             if (next.length > common) onType(next.substring(common))
         }
         sent = next
     }
 
+    LaunchedEffect(Unit) {
+        withFrameNanos { }
+        val edit = field ?: return@LaunchedEffect
+        edit.requestFocus()
+        edit.postDelayed({
+            val imm = context.getSystemService(android.content.Context.INPUT_METHOD_SERVICE)
+                as? android.view.inputmethod.InputMethodManager
+            imm?.showSoftInput(edit, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT)
+        }, 120)
+    }
+
     Box(
         Modifier
             .fillMaxWidth()
             .glassPanel(RoundedCornerShape(16.dp))
-            .padding(horizontal = 14.dp, vertical = 10.dp),
+            .padding(horizontal = 14.dp, vertical = 8.dp),
     ) {
-        if (text.isEmpty()) {
-            Text("Type here — it appears on the computer", color = OmarchyMuted, fontSize = 13.sp)
-        }
-        BasicTextField(
-            value = text,
-            onValueChange = {
-                text = it
-                push(it)
-            },
-            textStyle = TextStyle(color = OmarchyForeground, fontSize = 15.sp),
-            cursorBrush = androidx.compose.ui.graphics.SolidColor(OmarchyForeground),
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-            keyboardActions = KeyboardActions(
-                onSend = {
-                    onKey("Return")
-                    sent = ""
-                    text = ""
+        androidx.compose.ui.viewinterop.AndroidView(
+            factory = { ctx ->
+                android.widget.EditText(ctx).apply {
+                    background = null
+                    setTextColor(0xFFCACCCC.toInt())
+                    setHintTextColor(0xFF707880.toInt())
+                    hint = "Type here — it appears on the computer"
+                    textSize = 15f
+                    isSingleLine = true
+                    imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_SEND
+                    inputType = android.text.InputType.TYPE_CLASS_TEXT
+                    setPadding(0, 0, 0, 0)
+                    setOnEditorActionListener { view, _, _ ->
+                        onKey("Return")
+                        sent = ""
+                        view.setText("")
+                        true
+                    }
+                    addTextChangedListener(object : android.text.TextWatcher {
+                        override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) = Unit
+                        override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) = Unit
+                        override fun afterTextChanged(s: android.text.Editable?) {
+                            push(s?.toString().orEmpty())
+                        }
+                    })
+                    field = this
                 }
-            ),
-            singleLine = true,
-            modifier = Modifier
-                .fillMaxWidth()
-                .focusRequester(focus),
+            },
+            modifier = Modifier.fillMaxWidth(),
         )
     }
 }

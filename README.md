@@ -25,6 +25,9 @@ Android 16 (API 36) only, written in Kotlin with Jetpack Compose.
 - Play / pause, next, previous, and a **seek slider** with elapsed / total time
 - **Dynamic island** pill with artwork, title and play/pause; tap it to expand
   previous/next controls
+- **Seek bar** appears whenever the player can seek (some players only publish a
+  duration while paused); releasing the thumb asks for that exact second and the
+  thumb holds there until the player reports it has arrived
 - Lock-screen and notification-shade media controls (MediaSession)
 - **Swipe on the artwork**: hold, then drag right for the previous track, left
   for the next one

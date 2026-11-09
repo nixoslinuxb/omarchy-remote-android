@@ -32,7 +32,9 @@ Android 16 (API 36) only, written in Kotlin with Jetpack Compose.
 - **Player picker**: when several players or browser tabs publish media, choose
   which one the remote drives
 - **Messaging notifications**: forwarded from the phone, with a reply action and
-  a mark-as-read action
+  a mark-as-read action. WhatsApp/Telegram expose their text directly; apps that
+  render a custom layout (LineageOS Messaging) are read from the SMS inbox with
+  `READ_SMS`, and "Mark read" fires the app's own mark-as-read action.
 - **Trackpad page**: the mouse icon opens a pad where dragging moves the
   computer's pointer exactly, with left / middle / right click buttons.
 - **Keyboard on the trackpad page**: the keyboard icon in the top-right opens

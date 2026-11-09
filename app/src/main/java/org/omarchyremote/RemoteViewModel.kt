@@ -317,6 +317,17 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
         pointerScope.launch { withContext(Dispatchers.IO) { runCatching { active.pointerMove(x, y) } } }
     }
 
+    /** Sends one keystroke's worth of text; ordering matters, so it is serialized. */
+    fun typeText(text: String) {
+        val active = client ?: return
+        pointerScope.launch { withContext(Dispatchers.IO) { runCatching { active.typeText(text) } } }
+    }
+
+    fun typeKey(key: String) {
+        val active = client ?: return
+        pointerScope.launch { withContext(Dispatchers.IO) { runCatching { active.typeKey(key) } } }
+    }
+
     fun pointerClick(button: String) {
         val active = client ?: return
         pointerScope.launch { withContext(Dispatchers.IO) { runCatching { active.pointerClick(button) } } }

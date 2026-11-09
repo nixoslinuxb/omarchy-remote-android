@@ -231,6 +231,8 @@ private fun App(
         MouseScreen(
             onMove = { x, y -> viewModel.pointerMove(x, y) },
             onClick = { button -> viewModel.pointerClick(button) },
+            onType = { text -> viewModel.typeText(text) },
+            onKey = { key -> viewModel.typeKey(key) },
             onBack = { showMouse = false },
         )
         return

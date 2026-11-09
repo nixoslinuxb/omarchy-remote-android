@@ -3,6 +3,9 @@ package org.omarchyremote
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,12 +25,18 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -40,10 +49,13 @@ import androidx.compose.ui.unit.sp
 fun MouseScreen(
     onMove: (Float, Float) -> Unit,
     onClick: (String) -> Unit,
+    onType: (String) -> Unit,
+    onKey: (String) -> Unit,
     onBack: () -> Unit,
 ) {
     var lastX by remember { mutableStateOf(0.5f) }
     var lastY by remember { mutableStateOf(0.5f) }
+    var keyboardOpen by remember { mutableStateOf(false) }
 
     Box(Modifier.fillMaxSize()) {
         LiquidBackdrop()
@@ -69,6 +81,15 @@ fun MouseScreen(
                     color = OmarchyForeground,
                     fontSize = 16.sp,
                     fontWeight = FontWeight.SemiBold,
+                )
+                Spacer(Modifier.weight(1f))
+                GlassIconButton(
+                    icon = if (keyboardOpen) "close" else "keyboard",
+                    contentDescription = if (keyboardOpen) "Hide keyboard" else "Show keyboard",
+                    onClick = { keyboardOpen = !keyboardOpen },
+                    size = 44.dp,
+                    iconSize = 19.dp,
+                    emphasised = keyboardOpen,
                 )
             }
 
@@ -106,6 +127,15 @@ fun MouseScreen(
                     color = OmarchyMuted.copy(alpha = 0.55f),
                     fontSize = 13.sp,
                     textAlign = TextAlign.Center,
+                )
+            }
+
+            // --- Keyboard strip -------------------------------------------------
+            if (keyboardOpen) {
+                Spacer(Modifier.height(8.dp))
+                TypeField(
+                    onType = onType,
+                    onKey = onKey,
                 )
             }
 
@@ -160,6 +190,80 @@ private fun ClickButton(label: String, onClick: () -> Unit) {
             modifier = Modifier
                 .background(OmarchyForeground, RoundedCornerShape(6.dp))
                 .padding(horizontal = 4.dp, vertical = 1.dp),
+        )
+    }
+}
+
+/**
+ * Text field that mirrors what you type onto the computer.
+ *
+ * Each edit is turned into the smallest key sequence: appended text is typed,
+ * deletions become BackSpace presses, and an edit in the middle (rare while
+ * filling an empty box on the computer) replays the whole field.
+ */
+@Composable
+private fun TypeField(
+    onType: (String) -> Unit,
+    onKey: (String) -> Unit,
+) {
+    var sent by remember { mutableStateOf("") }
+    var text by remember { mutableStateOf("") }
+    val focus = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
+
+    LaunchedEffect(Unit) {
+        focus.requestFocus()
+        keyboard?.show()
+    }
+
+    fun push(next: String) {
+        if (next == sent) return
+
+        // Fast path: typing at the end and deleting at the end.
+        if (next.startsWith(sent)) {
+            onType(next.substring(sent.length))
+        } else if (sent.startsWith(next)) {
+            repeat(sent.length - next.length) { onKey("BackSpace") }
+        } else {
+            var common = 0
+            while (common < sent.length && common < next.length &&
+                sent[common] == next[common]
+            ) common++
+            repeat(sent.length - common) { onKey("BackSpace") }
+            if (next.length > common) onType(next.substring(common))
+        }
+        sent = next
+    }
+
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .glassPanel(RoundedCornerShape(16.dp))
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+    ) {
+        if (text.isEmpty()) {
+            Text("Type here — it appears on the computer", color = OmarchyMuted, fontSize = 13.sp)
+        }
+        BasicTextField(
+            value = text,
+            onValueChange = {
+                text = it
+                push(it)
+            },
+            textStyle = TextStyle(color = OmarchyForeground, fontSize = 15.sp),
+            cursorBrush = androidx.compose.ui.graphics.SolidColor(OmarchyForeground),
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+            keyboardActions = KeyboardActions(
+                onSend = {
+                    onKey("Return")
+                    sent = ""
+                    text = ""
+                }
+            ),
+            singleLine = true,
+            modifier = Modifier
+                .fillMaxWidth()
+                .focusRequester(focus),
         )
     }
 }

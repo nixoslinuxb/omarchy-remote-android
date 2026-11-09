@@ -336,6 +336,14 @@ class RemoteClient(private val pairing: Pairing) {
         post("/api/pointer", JSONObject().put("op", "move").put("x", x.toDouble()).put("y", y.toDouble()).toString())
     }
 
+    fun typeText(text: String) {
+        post("/api/type", JSONObject().put("text", text).toString())
+    }
+
+    fun typeKey(key: String) {
+        post("/api/type", JSONObject().put("key", key).toString())
+    }
+
     fun pointerClick(button: String) {
         post("/api/pointer", JSONObject().put("op", "click").put("button", button).toString())
     }

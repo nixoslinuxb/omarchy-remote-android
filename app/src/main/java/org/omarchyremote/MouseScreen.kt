@@ -22,6 +22,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.remember
@@ -54,13 +55,17 @@ fun MouseScreen(
     var keyboardOpen by remember { mutableStateOf(false) }
     val view = LocalView.current
 
-    // Closing the keyboard must also drop the IME, otherwise it lingers over the pad.
+    // Closing the keyboard must also drop the IME, otherwise it lingers over the
+    // pad. Leaving the page (arrow or system back) has to do the same — the
+    // composition goes away, so the IME is hidden on dispose too.
     LaunchedEffect(keyboardOpen) {
         if (keyboardOpen) return@LaunchedEffect
         withFrameNanos { }
-        val window = view.context.findActivity()?.window ?: return@LaunchedEffect
-        androidx.core.view.WindowCompat.getInsetsController(window, view)
-            .hide(androidx.core.view.WindowInsetsCompat.Type.ime())
+        hideIme(view)
+    }
+
+    DisposableEffect(Unit) {
+        onDispose { hideIme(view) }
     }
 
     Box(Modifier.fillMaxSize()) {
@@ -77,7 +82,11 @@ fun MouseScreen(
                 GlassIconButton(
                     icon = "back",
                     contentDescription = "Back",
-                    onClick = onBack,
+                    onClick = {
+                        keyboardOpen = false
+                        hideIme(view)
+                        onBack()
+                    },
                     size = 44.dp,
                     iconSize = 19.dp,
                 )
@@ -149,16 +158,16 @@ fun MouseScreen(
                 horizontalArrangement = Arrangement.Center,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                ClickButton(label = "L", onClick = { onClick("left") })
-                Spacer(Modifier.width(14.dp))
-                ClickButton(label = "M", onClick = { onClick("middle") })
-                Spacer(Modifier.width(14.dp))
-                ClickButton(label = "R", onClick = { onClick("right") })
+                ClickButton(kind = "left", onClick = { onClick("left") })
+                Spacer(Modifier.width(16.dp))
+                ClickButton(kind = "middle", onClick = { onClick("middle") })
+                Spacer(Modifier.width(16.dp))
+                ClickButton(kind = "right", onClick = { onClick("right") })
             }
 
             Spacer(Modifier.height(10.dp))
             Text(
-                "L left · M middle · R right",
+                "Left · Middle · Right",
                 color = OmarchyMuted,
                 fontSize = 11.sp,
                 textAlign = TextAlign.Center,
@@ -170,29 +179,34 @@ fun MouseScreen(
 }
 
 @Composable
-private fun ClickButton(label: String, onClick: () -> Unit) {
-    Box(contentAlignment = Alignment.Center) {
-        GlassIconButton(
-            icon = "mouse",
-            contentDescription = when (label) {
-                "L" -> "Left click"
-                "M" -> "Middle click"
-                else -> "Right click"
-            },
-            onClick = onClick,
-            size = 74.dp,
-            iconSize = 26.dp,
-            emphasised = true,
-        )
-        Text(
-            label,
-            color = OmarchyBackground,
-            fontSize = 12.sp,
-            fontWeight = FontWeight.Bold,
-            modifier = Modifier
-                .background(OmarchyForeground, RoundedCornerShape(6.dp))
-                .padding(horizontal = 4.dp, vertical = 1.dp),
-        )
+private fun ClickButton(kind: String, onClick: () -> Unit) {
+    // The icon itself shows which button it fires: that half of the mouse is
+    // filled in, so no letter badge is needed.
+    GlassIconButton(
+        icon = "mouse-$kind",
+        contentDescription = when (kind) {
+            "left" -> "Left click"
+            "middle" -> "Middle click"
+            else -> "Right click"
+        },
+        onClick = onClick,
+        size = 76.dp,
+        iconSize = 34.dp,
+        emphasised = true,
+    )
+}
+
+/** Drops the software keyboard for this window. */
+private fun hideIme(view: android.view.View) {
+    val window = view.context.findActivity()?.window ?: return
+    runCatching {
+        androidx.core.view.WindowCompat.getInsetsController(window, view)
+            .hide(androidx.core.view.WindowInsetsCompat.Type.ime())
+    }
+    runCatching {
+        val imm = view.context.getSystemService(android.content.Context.INPUT_METHOD_SERVICE)
+            as? android.view.inputmethod.InputMethodManager
+        imm?.hideSoftInputFromWindow(view.windowToken, 0)
     }
 }
 

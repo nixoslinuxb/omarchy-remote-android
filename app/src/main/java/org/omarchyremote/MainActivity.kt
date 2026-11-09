@@ -227,7 +227,12 @@ private fun App(
     }
 
     if (showMouse) {
-        BackHandler { showMouse = false }
+        val windowView = androidx.compose.ui.platform.LocalView.current
+        BackHandler {
+            // Leaving the pad must also drop the phone keyboard.
+            hideKeyboard(windowView)
+            showMouse = false
+        }
         MouseScreen(
             onMove = { x, y -> viewModel.pointerMove(x, y) },
             onClick = { button -> viewModel.pointerClick(button) },
@@ -281,6 +286,20 @@ private fun App(
             }
             notifyAccess = true
         }
+    }
+}
+
+/** Hides the software keyboard for this window. */
+private fun hideKeyboard(view: android.view.View) {
+    val activity = view.context as? ComponentActivity ?: return
+    runCatching {
+        androidx.core.view.WindowCompat.getInsetsController(activity.window, view)
+            .hide(androidx.core.view.WindowInsetsCompat.Type.ime())
+    }
+    runCatching {
+        val imm = activity.getSystemService(Context.INPUT_METHOD_SERVICE)
+            as? android.view.inputmethod.InputMethodManager
+        imm?.hideSoftInputFromWindow(view.windowToken, 0)
     }
 }
 

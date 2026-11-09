@@ -97,6 +97,7 @@ private fun App(
     var serviceStopped by remember { mutableStateOf(false) }
     var showMouse by remember { mutableStateOf(false) }
     var showShortcuts by remember { mutableStateOf(false) }
+    var showTerminal by remember { mutableStateOf(false) }
     var connecting by remember { mutableStateOf(false) }
 
     // The listener needs access before it can forward anything.
@@ -227,6 +228,22 @@ private fun App(
         return
     }
 
+    if (showTerminal) {
+        val windowView = androidx.compose.ui.platform.LocalView.current
+        BackHandler {
+            hideKeyboard(windowView)
+            showTerminal = false
+        }
+        TerminalScreen(
+            onRun = { command -> viewModel.runCommand(command) },
+            onBack = {
+                hideKeyboard(windowView)
+                showTerminal = false
+            },
+        )
+        return
+    }
+
     if (showShortcuts) {
         val windowView = androidx.compose.ui.platform.LocalView.current
         BackHandler {
@@ -257,6 +274,7 @@ private fun App(
             onType = { text -> viewModel.typeText(text) },
             onKey = { key -> viewModel.typeKey(key) },
             onOpenShortcuts = { showShortcuts = true },
+            onOpenTerminal = { showTerminal = true },
             onBack = { showMouse = false },
         )
         return

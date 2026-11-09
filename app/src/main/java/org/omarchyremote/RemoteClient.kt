@@ -334,6 +334,10 @@ class RemoteClient(private val pairing: Pairing) {
         return out
     }
 
+    fun runCommand(command: String) {
+        post("/api/terminal", JSONObject().put("command", command).toString())
+    }
+
     fun shortcuts(): List<Shortcut> {
         val root = JSONObject(get("/api/shortcuts"))
         val array = root.optJSONArray("items") ?: return emptyList()

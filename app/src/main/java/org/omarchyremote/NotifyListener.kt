@@ -49,7 +49,6 @@ class NotifyListener : NotificationListenerService() {
     fun requestPush() = pushAll()
 
     private fun pushAll() {
-        val target = NotificationBridge.client ?: return
         val items = ArrayList<PhoneNotification>()
         val active = try {
             activeNotifications
@@ -67,6 +66,8 @@ class NotifyListener : NotificationListenerService() {
                 )
             )
         }
+        val target = NotificationBridge.client ?: return
+
         Thread {
             runCatching { target.pushNotifications(items) }
         }.start()
@@ -103,12 +104,105 @@ class NotifyListener : NotificationListenerService() {
                 ?: extras.getCharSequence(Notification.EXTRA_SUMMARY_TEXT)
             )?.toString().orEmpty().trim()
 
-        if (title.isBlank() && text.isBlank()) return null
+        if (title.isBlank() && text.isBlank()) {
+            // LineageOS Messaging posts a custom RemoteViews notification with no
+            // title/text extras. Android's resource isolation blocks inflating
+            // another app's layout, so the body is read from the SMS store when
+            // that permission is granted; otherwise a placeholder is forwarded so
+            // the message still reaches the computer and can be answered.
+            remoteViewText(notification)?.let { return it }
+            latestSmsText()?.let { return it }
+            if (isMessageLike(notification)) {
+                return appLabel(sbn) to "New message"
+            }
+            return null
+        }
         // Skip the "3 new messages" bundle card; the individual ones carry text.
         val isGroup = extras.getBoolean(Notification.EXTRA_IS_GROUP_CONVERSATION, false)
         if (isGroup && text.isBlank()) return null
 
         return title.ifBlank { appLabel(sbn) } to text
+    }
+
+    /** Category "msg", or any notification offering a text reply. */
+    private fun isMessageLike(notification: Notification): Boolean {
+        if (notification.category == Notification.CATEGORY_MESSAGE) return true
+        return replyAction(notification) != null
+    }
+
+    /**
+     * Newest inbox message, used for apps whose notification text is hidden in a
+     * custom layout. Only valid with READ_SMS; returns null otherwise.
+     */
+    private fun latestSmsText(): Pair<String, String>? {
+        val granted = checkSelfPermission(android.Manifest.permission.READ_SMS) ==
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+        if (!granted) return null
+
+        val projection = arrayOf(
+            android.provider.Telephony.Sms.ADDRESS,
+            android.provider.Telephony.Sms.BODY,
+            android.provider.Telephony.Sms.DATE,
+        )
+        return try {
+            contentResolver.query(
+                android.provider.Telephony.Sms.Inbox.CONTENT_URI,
+                projection, null, null,
+                android.provider.Telephony.Sms.DEFAULT_SORT_ORDER,
+            )?.use { cursor ->
+                if (!cursor.moveToFirst()) return null
+                val address = cursor.getString(0).orEmpty()
+                val body = cursor.getString(1).orEmpty().trim()
+                val date = cursor.getLong(2)
+                // Ignore an old message that has nothing to do with the event.
+                if (body.isEmpty()) return null
+                if (System.currentTimeMillis() - date > 5 * 60 * 1000L) return null
+                address to body
+            }
+        } catch (error: Exception) {
+            null
+        }
+    }
+
+    /**
+     * Pulls the visible strings out of a custom notification layout.
+     *
+     * Notifications whose whole content is a RemoteViews leave `android.title`
+     * and `android.text` null. Inflating the layout is the only way to see the
+     * text; it is applied to a throwaway parent so nothing is ever shown.
+     */
+    @Suppress("DEPRECATION")   // the only API that exposes custom notification text
+    private fun remoteViewText(notification: Notification): Pair<String, String>? {
+        val candidates = listOfNotNull(notification.bigContentView, notification.contentView)
+        for (view in candidates) {
+            val lines = runCatching {
+                val parent = android.widget.FrameLayout(this)
+                val applied = view.apply(this, parent)
+                collectText(applied)
+            }.getOrNull().orEmpty()
+
+            val visible = lines.filter { it.isNotBlank() }
+            if (visible.isEmpty()) continue
+            if (visible.size == 1) continue          // usually just the app name
+            // First line is the sender/title, the rest is the message body.
+            return visible.first() to visible.drop(1).joinToString(" ")
+        }
+        return null
+    }
+
+    private fun collectText(view: android.view.View): List<String> {
+        val out = ArrayList<String>()
+        fun walk(node: android.view.View) {
+            if (node.visibility != android.view.View.VISIBLE) return
+            if (node is android.widget.TextView) {
+                node.text?.toString()?.trim()?.takeIf { it.isNotEmpty() }?.let { out.add(it) }
+            }
+            if (node is android.view.ViewGroup) {
+                for (index in 0 until node.childCount) walk(node.getChildAt(index))
+            }
+        }
+        walk(view)
+        return out
     }
 
     private fun replyAction(notification: Notification): Notification.Action? {
@@ -134,7 +228,35 @@ class NotifyListener : NotificationListenerService() {
         markRead(key)
     }
 
+    /**
+     * Marks the conversation read.
+     *
+     * Dismissing the notification only clears it on this phone; messengers keep
+     * their own unread state. Both Android and the apps expose a dedicated
+     * action, either with the MARK_AS_READ semantic or a label that says so.
+     */
     fun markRead(key: String) {
+        val notification = find(key)?.notification
+        val actions = notification?.actions ?: emptyArray()
+
+        val semantic = actions.firstOrNull {
+            it.semanticAction == Notification.Action.SEMANTIC_ACTION_MARK_AS_READ
+        }
+        val labelled = actions.firstOrNull { action ->
+            val label = action.title?.toString()?.lowercase(java.util.Locale.ROOT).orEmpty()
+            label.contains("mark as read") || label.contains("read") ||
+                label.contains("okundu") || label.contains("görüldü") ||
+                label.contains("seen") || label.contains("opened")
+        }
+
+        val chosen = semantic ?: labelled
+        if (chosen != null) {
+            val sent = runCatching<Unit> { chosen.actionIntent.send() }.isSuccess
+            if (sent) {
+                cancelNotification(key)
+                return
+            }
+        }
         runCatching { cancelNotification(key) }
     }
 

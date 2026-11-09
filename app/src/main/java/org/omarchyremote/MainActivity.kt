@@ -39,6 +39,10 @@ class MainActivity : ComponentActivity() {
         ActivityResultContracts.RequestPermission()
     ) { }
 
+    private val requestSms = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { }
+
     private var cameraGranted = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -60,6 +64,13 @@ class MainActivity : ComponentActivity() {
             PackageManager.PERMISSION_GRANTED
         ) {
             requestNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+        // SMS notifications hide their text in a custom layout; this permission
+        // lets the relay read the message body from the inbox instead.
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.READ_SMS) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            requestSms.launch(Manifest.permission.READ_SMS)
         }
 
         setContent {

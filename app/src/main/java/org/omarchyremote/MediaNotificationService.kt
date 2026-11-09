@@ -63,6 +63,8 @@ class MediaNotificationService : Service() {
                 override fun onPause() = RemoteActions.playPause(false)
                 override fun onSkipToNext() = RemoteActions.next()
                 override fun onSkipToPrevious() = RemoteActions.previous()
+                // The lock screen and the shade draw a seek bar from this.
+                override fun onSeekTo(pos: Long) = RemoteActions.seekTo(pos)
             })
             isActive = true
         }
@@ -106,8 +108,11 @@ class MediaNotificationService : Service() {
                         PlaybackState.ACTION_PAUSE or
                         PlaybackState.ACTION_PLAY_PAUSE or
                         PlaybackState.ACTION_SKIP_TO_NEXT or
-                        PlaybackState.ACTION_SKIP_TO_PREVIOUS
+                        PlaybackState.ACTION_SKIP_TO_PREVIOUS or
+                        // Without this the system shows no scrubber at all.
+                        PlaybackState.ACTION_SEEK_TO
                 )
+                .setBufferedPosition(state.lengthMs)
                 .setState(
                     if (state.isPlaying) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED,
                     state.positionMs,
@@ -182,6 +187,7 @@ object RemoteActions {
     fun toggle() = send { it.media("playpause") }
     fun next() = send { it.media("next") }
     fun previous() = send { it.media("previous") }
+    fun seekTo(positionMs: Long) = send { it.seekTo(positionMs) }
 
     private fun send(block: (RemoteClient) -> Unit) {
         val target = client ?: return

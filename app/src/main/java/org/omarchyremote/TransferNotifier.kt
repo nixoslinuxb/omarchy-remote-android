@@ -57,7 +57,13 @@ object TransferNotifier {
             .setAutoCancel(true)
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
             .build()
-        runCatching { manager.notify(id, notification) }
+        try {
+            manager.notify(id, notification)
+        } catch (error: Throwable) {
+            // MIUI and some OEM builds throw instead of silently dropping a
+            // notification; log it so a missing card is diagnosable.
+            android.util.Log.w("TransferNotifier", "cannot post $id", error)
+        }
     }
 
     fun received(context: Context, name: String) {

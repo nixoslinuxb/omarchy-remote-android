@@ -6,12 +6,51 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
-// Optional release signing. Without keystore.properties the release build stays
-// unsigned; the debug APK is always installable.
+// Release signing.
+//
+// The signing password is kept only in the password manager; keystore.properties
+// is recreated from it for a release build and deleted again afterwards. So a
+// release build with no signing material must FAIL HERE, and never fall back to
+// an unsigned variant: adb would refuse that APK, or a stale signed APK from an
+// earlier build could be installed by mistake. Debug and tooling tasks (tasks,
+// lint, assembleDebug) work without the file.
 val keystorePropertiesFile = rootProject.file("keystore.properties")
+val releaseBuildRequested = gradle.startParameter.taskNames.any {
+    it.contains("Release", ignoreCase = true)
+}
+
+if (releaseBuildRequested && !keystorePropertiesFile.exists()) {
+    throw GradleException(
+        """
+        Release build needs signing material, but keystore.properties is missing.
+
+        Restore it from your password manager, run the build, then delete it again:
+
+            storeFile=keystore/omarchy-remote.jks
+            storePassword=<from password manager>
+            keyAlias=omarchy-remote
+            keyPassword=<same as storePassword>
+        """.trimIndent()
+    )
+}
+
 val keystoreProperties = Properties().apply {
     if (keystorePropertiesFile.exists()) {
         keystorePropertiesFile.inputStream().use { load(it) }
+    }
+}
+
+if (releaseBuildRequested) {
+    val missing = listOf("storeFile", "storePassword", "keyAlias", "keyPassword")
+        .filter { keystoreProperties.getProperty(it).isNullOrBlank() }
+    if (missing.isNotEmpty()) {
+        throw GradleException(
+            "keystore.properties is missing required entries: ${missing.joinToString()}"
+        )
+    }
+    val store = rootProject.file(keystoreProperties.getProperty("storeFile"))
+    if (!store.isFile) {
+        throw GradleException("Signing keystore not found: ${store.absolutePath}")
     }
 }
 

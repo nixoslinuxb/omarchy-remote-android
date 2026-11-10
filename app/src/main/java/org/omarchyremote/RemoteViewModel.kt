@@ -324,10 +324,22 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
                 try {
                     runCatching {
                         saveToDownloads(context, item) { sink -> active.downloadOutbox(item, sink) }
-                        active.ackOutbox(item.id)
                         item.name
-                    }.onSuccess { showNotice("Received $it") }
-                        .onFailure { showNotice(it.message ?: "Receive failed") }
+                    }.onSuccess { name ->
+                        // The file is on disk now, so tell the user even if the
+                        // app is in the background. A failed ack only means the
+                        // computer will offer the file again on the next poll.
+                        TransferNotifier.received(context, name)
+                        showNotice("Received $name")
+                        runCatching { active.ackOutbox(item.id) }
+                    }.onFailure { error ->
+                        TransferNotifier.failed(
+                            context,
+                            item.name,
+                            error.message ?: "transfer failed",
+                        )
+                        showNotice(error.message ?: "Receive failed")
+                    }
                 } finally {
                     outboxInFlight.remove(item.id)
                 }

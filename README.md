@@ -62,7 +62,7 @@ Android 16 (API 36) only, written in Kotlin with Jetpack Compose.
 - **Receive files**: files queued on the computer with **Send to phone** are
   downloaded and saved to `Downloads/OmarchyRemote/` on the phone
 - Large transfers stream in both directions; there is no size limit
-- QR pairing with a camera scanner and a manual-link fallback (keyboard icon)
+- QR pairing with a camera scanner (there is no manual link entry)
 - Certificate pinning: the app trusts exactly the certificate whose SHA-256
   fingerprint came from the QR code
 
@@ -189,6 +189,6 @@ Gradle 10 concern for the plugin, not this app.
 
 ## Limits
 
-- Media control only; no remote keyboard or mouse yet.
 - One computer at a time. Unpair to switch.
 - The app polls once per second; it is not a push connection.
+- The phone must run Android 16 (API 36); older versions are not supported.

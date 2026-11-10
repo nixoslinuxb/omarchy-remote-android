@@ -60,7 +60,10 @@ Android 16 (API 36) only, written in Kotlin with Jetpack Compose.
   the computer's clipboard on the phone (with a short notice)
 - **Send file or photo**: pick any file; it lands in `~/Documents/omarchy-remote/`
 - **Receive files**: files queued on the computer with **Send to phone** are
-  downloaded and saved to `Downloads/OmarchyRemote/` on the phone
+  downloaded and saved to `Downloads/OmarchyRemote/` on the phone. A real
+  Android notification reports **File received** (or **File not received** with
+  the reason), so the result is visible when the app is in the background or the
+  screen is off.
 - Large transfers stream in both directions; there is no size limit
 - QR pairing with a camera scanner (there is no manual link entry)
 - Certificate pinning: the app trusts exactly the certificate whose SHA-256

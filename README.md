@@ -53,6 +53,10 @@ Android 16 (API 36) only, written in Kotlin with Jetpack Compose.
   it with Enter; the computer opens a terminal window and runs it, so sudo asks
   for its password there.
 - The system back gesture (or the ‹ arrow) returns to the previous screen.
+- The app keeps the pairing across app restarts, screen locks, and temporary
+  network loss. It only returns to the QR screen when the computer really
+  stopped the service (refused connection, confirmed by the `/health` probe), when
+  the computer restarted (certificate changed), or when you unpair by hand.
 - QR-only pairing; there is no manual link entry
 - Album art, title, artist, album, live playback state
 - **Send clipboard**: one tap copies the phone clipboard onto the computer

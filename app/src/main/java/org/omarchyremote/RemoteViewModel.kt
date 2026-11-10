@@ -49,8 +49,14 @@ data class RemoteUiState(
 class RemoteViewModel(application: Application) : AndroidViewModel(application) {
 
     private companion object {
-        /** Three missed polls in a row (~3 s) means the service is not running. */
-        const val UNPAIR_AFTER_FAILURES = 3
+        /**
+         * Polling failures that must be confirmed before the phone gives up the
+         * pairing. A refused /health probe for this many consecutive attempts
+         * (~10 s) means the service really was stopped; a timeout or a missing
+         * route is a temporary network problem and only slows polling down.
+         */
+        const val STOPPED_AFTER_FAILURES = 10
+        const val MAX_POLL_DELAY_MS = 5_000L
     }
 
     private val _state = MutableStateFlow(RemoteUiState())
@@ -71,6 +77,7 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
     private var artworkKey: String? = null
     private var lastClipboardId: Long = 0
     private var consecutiveFailures = 0
+    private var refusedFailures = 0
     private val commandsInFlight = AtomicInteger(0)
 
     /** Pointer traffic is high-frequency and must never queue behind polling. */
@@ -84,6 +91,7 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
         artworkKey = null
         lastClipboardId = 0
         consecutiveFailures = 0
+        refusedFailures = 0
         outboxInFlight.clear()
         _state.value = RemoteUiState()
         pointerEvents = Channel(Channel.UNLIMITED)
@@ -172,7 +180,11 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
         polling = viewModelScope.launch {
             while (isActive) {
                 refresh()
-                delay(1000)
+                // A failed poll backs off so a phone that lost Wi-Fi does not
+                // hammer the network (and the battery) once per second.
+                val delayMs = if (consecutiveFailures == 0) 1_000L
+                else (1_000L * consecutiveFailures).coerceAtMost(MAX_POLL_DELAY_MS)
+                delay(delayMs)
             }
         }
     }
@@ -184,6 +196,7 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
         }
         result.onSuccess { snapshot ->
             consecutiveFailures = 0
+            refusedFailures = 0
             _state.update {
                 it.copy(
                     connected = true,
@@ -208,15 +221,27 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
                 polling?.cancel()
             } else {
                 consecutiveFailures++
-                val gone = consecutiveFailures >= UNPAIR_AFTER_FAILURES
+                // Ask the unauthenticated /health endpoint what kind of failure
+                // this is. Losing Wi-Fi, a sleeping radio, or the app being in
+                // the background must not clear the pairing; only a refused
+                // connection means the service on the computer is really gone.
+                val probe = withContext(Dispatchers.IO) {
+                    runCatching { active.health() }.getOrNull()
+                }
+                refusedFailures = if (probe == Reachability.DOWN) refusedFailures + 1 else 0
+                val stopped = refusedFailures >= STOPPED_AFTER_FAILURES
                 _state.update {
                     it.copy(
                         connected = false,
-                        error = error.message ?: "Connection lost",
-                        connectionLost = gone,
+                        error = when {
+                            probe == Reachability.DOWN -> "Computer service is not running"
+                            probe == Reachability.UP -> "Cannot read the computer's state"
+                            else -> "Cannot reach the computer"
+                        },
+                        connectionLost = stopped,
                     )
                 }
-                if (gone) polling?.cancel()
+                if (stopped) polling?.cancel()
             }
         }
     }

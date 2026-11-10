@@ -130,6 +130,9 @@ data class RemoteSnapshot(
 /** Any failure that should send the user back to pairing. */
 class PairingExpiredException(message: String) : Exception(message)
 
+/** Result of the unauthenticated /health probe. */
+enum class Reachability { UP, DOWN, UNREACHABLE }
+
 class RemoteClient(private val pairing: Pairing) {
 
     private val client: OkHttpClient = buildClient(pairing.fingerprint)
@@ -438,6 +441,33 @@ class RemoteClient(private val pairing: Pairing) {
                 error.message ?: "Cannot reach the computer",
                 error,
             )
+        }
+    }
+
+    /**
+     * Liveness probe used when an authenticated request fails.
+     *
+     * The distinction matters: a refused connection means the computer is
+     * reachable but nothing is listening on the port (the service was stopped),
+     * while a timeout or a missing route is a temporary network problem that
+     * must never throw the pairing away.
+     */
+    fun health(): Reachability {
+        val request = Request.Builder()
+            .url("${pairing.baseUrl}/health")
+            .build()
+        return try {
+            client.newCall(request).execute().use { response ->
+                if (response.isSuccessful) Reachability.UP else Reachability.DOWN
+            }
+        } catch (error: java.net.ConnectException) {
+            // Android raises ConnectException for several different failures, so
+            // trust the errno text: only a refused port proves nothing is
+            // listening. "Network is unreachable" is a temporary network loss.
+            val message = (error.message ?: "").lowercase(java.util.Locale.ROOT)
+            if (message.contains("refused")) Reachability.DOWN else Reachability.UNREACHABLE
+        } catch (_: java.io.IOException) {
+            Reachability.UNREACHABLE
         }
     }
 

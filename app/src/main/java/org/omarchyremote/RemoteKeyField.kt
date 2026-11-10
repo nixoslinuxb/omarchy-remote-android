@@ -68,9 +68,12 @@ class RemoteKeyField(context: Context) : EditText(context) {
 
             override fun deleteSurroundingText(beforeLength: Int, afterLength: Int): Boolean {
                 if (composing.isNotEmpty()) {
-                    // Deleting inside a composition only edits the guess.
+                    // Deleting inside a composition only edits the guess; do not
+                    // also send BackSpace to the computer. The old code fell
+                    // through whenever the guess was still non-empty and deleted
+                    // a character on the PC.
                     composing = composing.dropLast(beforeLength.coerceAtLeast(0))
-                    if (composing.isEmpty()) return true
+                    return true
                 }
                 repeat(beforeLength.coerceIn(0, 64)) { onKey?.invoke("BackSpace") }
                 return true

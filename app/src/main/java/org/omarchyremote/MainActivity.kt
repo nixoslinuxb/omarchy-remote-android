@@ -145,10 +145,12 @@ private fun App(
     }
 
     // Hand the live client to the notification listener and lock-screen service.
+    // Reuse the poller's client: creating a new OkHttpClient here on every
+    // reconnect leaked a dispatcher and connection pool each time.
     LaunchedEffect(state.connected, pairing) {
         val target = pairing
         if (target != null && state.connected) {
-            val client = RemoteClient(target)
+            val client = viewModel.bridgeClient() ?: return@LaunchedEffect
             NotificationBridge.client = client
             RemoteActions.client = client
             NotificationBridge.get()?.requestPush()

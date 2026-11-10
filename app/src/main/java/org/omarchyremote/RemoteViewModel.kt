@@ -6,6 +6,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -14,6 +15,19 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.Collections
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
+
+private sealed interface PointerEvent {
+    data class Move(val x: Float, val y: Float) : PointerEvent
+    data class Click(val button: String) : PointerEvent
+}
+
+private sealed interface TypedEvent {
+    data class Text(val text: String) : TypedEvent
+    data class Key(val key: String) : TypedEvent
+}
 
 data class RemoteUiState(
     val connected: Boolean = false,
@@ -42,12 +56,22 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
     private val _state = MutableStateFlow(RemoteUiState())
     val state: StateFlow<RemoteUiState> = _state.asStateFlow()
 
+    @Volatile
     private var client: RemoteClient? = null
     private var polling: Job? = null
     private var noticeJob: Job? = null
+    private var artworkJob: Job? = null
+    private var pointerJob: Job? = null
+    private var typingJob: Job? = null
+    private var pointerEvents = Channel<PointerEvent>(Channel.UNLIMITED)
+    private var typingEvents = Channel<TypedEvent>(Channel.UNLIMITED)
+    private val outboxInFlight = Collections.newSetFromMap(
+        ConcurrentHashMap<String, Boolean>()
+    )
     private var artworkKey: String? = null
     private var lastClipboardId: Long = 0
     private var consecutiveFailures = 0
+    private val commandsInFlight = AtomicInteger(0)
 
     /** Pointer traffic is high-frequency and must never queue behind polling. */
     private val pointerScope = kotlinx.coroutines.CoroutineScope(
@@ -55,18 +79,92 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
     )
 
     fun attach(pairing: Pairing) {
+        detach()
         client = RemoteClient(pairing)
         artworkKey = null
+        lastClipboardId = 0
         consecutiveFailures = 0
+        outboxInFlight.clear()
         _state.value = RemoteUiState()
+        pointerEvents = Channel(Channel.UNLIMITED)
+        typingEvents = Channel(Channel.UNLIMITED)
+        startConsumers()
         startPolling()
     }
 
     fun detach() {
         polling?.cancel()
         polling = null
+        pointerJob?.cancel()
+        pointerJob = null
+        typingJob?.cancel()
+        typingJob = null
+        artworkJob?.cancel()
+        artworkJob = null
+        noticeJob?.cancel()
+        noticeJob = null
+        pointerEvents.close()
+        typingEvents.close()
+        client?.close()
         client = null
+        NotificationBridge.client = null
+        RemoteActions.client = null
         _state.value = RemoteUiState()
+    }
+
+    /** The same client the poller uses, for the notification and media bridges. */
+    fun bridgeClient(): RemoteClient? = client
+
+    private fun startConsumers() {
+        val events = pointerEvents
+        pointerJob = pointerScope.launch {
+            var pending: PointerEvent? = null
+            while (isActive) {
+                val first = pending ?: events.receiveCatching().getOrNull() ?: break
+                pending = null
+                var event = first
+                // A finger produces moves much faster than the network can
+                // carry them; keep only the newest queued move, but never skip
+                // a click that arrived after it.
+                if (event is PointerEvent.Move) {
+                    while (true) {
+                        val next = events.tryReceive().getOrNull() ?: break
+                        if (next is PointerEvent.Move) {
+                            event = next
+                        } else {
+                            pending = next
+                            break
+                        }
+                    }
+                }
+                val active = client ?: continue
+                withContext(Dispatchers.IO) {
+                    runCatching {
+                        when (event) {
+                            is PointerEvent.Move -> active.pointerMove(event.x, event.y)
+                            is PointerEvent.Click -> active.pointerClick(event.button)
+                        }
+                    }
+                }
+            }
+        }
+
+        val typed = typingEvents
+        typingJob = pointerScope.launch {
+            // One consumer means keystrokes reach wtype in the order they were
+            // committed by the IME; concurrent HTTP requests did not guarantee it.
+            for (event in typed) {
+                val active = client ?: continue
+                withContext(Dispatchers.IO) {
+                    runCatching {
+                        when (event) {
+                            is TypedEvent.Text -> active.typeText(event.text)
+                            is TypedEvent.Key -> active.typeKey(event.key)
+                        }
+                    }
+                }
+            }
+        }
     }
 
     private fun startPolling() {
@@ -123,7 +221,7 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    private suspend fun loadArtwork(player: PlayerState?) {
+    private fun loadArtwork(player: PlayerState?) {
         val active = client ?: return
         val key = when {
             player == null || !player.hasArt -> null
@@ -135,8 +233,12 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
             _state.update { it.copy(artwork = null) }
             return
         }
-        val bitmap = withContext(Dispatchers.IO) { runCatching { active.artwork() }.getOrNull() }
-        _state.update { it.copy(artwork = bitmap) }
+        artworkJob?.cancel()
+        artworkJob = viewModelScope.launch(Dispatchers.IO) {
+            val bitmap = runCatching { active.artwork() }.getOrNull()
+            // A slow download must not overwrite the art for a newer track.
+            if (artworkKey == key) _state.update { it.copy(artwork = bitmap) }
+        }
     }
 
     fun media(action: String, seconds: Int? = null) = command {
@@ -214,15 +316,22 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
         if (items.isEmpty()) return
         val context = getApplication<Application>()
         for (item in items) {
-            val result = withContext(Dispatchers.IO) {
-                runCatching {
-                    saveToDownloads(context, item) { sink -> active.downloadOutbox(item, sink) }
-                    active.ackOutbox(item.id)
-                    item.name
+            // A large transfer must not stall the one-second state poll. The
+            // in-flight set also prevents launching the same file every poll
+            // before its acknowledgement arrives.
+            if (!outboxInFlight.add(item.id)) continue
+            viewModelScope.launch(Dispatchers.IO) {
+                try {
+                    runCatching {
+                        saveToDownloads(context, item) { sink -> active.downloadOutbox(item, sink) }
+                        active.ackOutbox(item.id)
+                        item.name
+                    }.onSuccess { showNotice("Received $it") }
+                        .onFailure { showNotice(it.message ?: "Receive failed") }
+                } finally {
+                    outboxInFlight.remove(item.id)
                 }
             }
-            result.onSuccess { showNotice("Received $it") }
-                .onFailure { showNotice(it.message ?: "Receive failed") }
         }
     }
 
@@ -337,24 +446,20 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun pointerMove(x: Float, y: Float) {
-        val active = client ?: return
-        pointerScope.launch { withContext(Dispatchers.IO) { runCatching { active.pointerMove(x, y) } } }
+        pointerEvents.trySend(PointerEvent.Move(x, y))
     }
 
-    /** Sends one keystroke's worth of text; ordering matters, so it is serialized. */
+    /** Sends one keystroke's worth of text; a single consumer preserves order. */
     fun typeText(text: String) {
-        val active = client ?: return
-        pointerScope.launch { withContext(Dispatchers.IO) { runCatching { active.typeText(text) } } }
+        typingEvents.trySend(TypedEvent.Text(text))
     }
 
     fun typeKey(key: String) {
-        val active = client ?: return
-        pointerScope.launch { withContext(Dispatchers.IO) { runCatching { active.typeKey(key) } } }
+        typingEvents.trySend(TypedEvent.Key(key))
     }
 
     fun pointerClick(button: String) {
-        val active = client ?: return
-        pointerScope.launch { withContext(Dispatchers.IO) { runCatching { active.pointerClick(button) } } }
+        pointerEvents.trySend(PointerEvent.Click(button))
     }
 
     fun selectPlayer(id: String) {
@@ -405,18 +510,28 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
     private fun command(block: (RemoteClient) -> Unit) {
         val active = client ?: return
         viewModelScope.launch {
-            _state.update { it.copy(busy = true) }
-            val result = withContext(Dispatchers.IO) { runCatching { block(active) } }
-            result.onFailure { error ->
-                if (error is PairingExpiredException) {
-                    _state.update { it.copy(pairingExpired = true, connected = false) }
-                    polling?.cancel()
-                } else {
-                    _state.update { it.copy(error = error.message ?: "Command failed") }
+            // Several controls can be used before the first one finishes. A
+            // plain boolean let the first completion clear "busy" while another
+            // request was still running.
+            if (commandsInFlight.incrementAndGet() == 1) {
+                _state.update { it.copy(busy = true) }
+            }
+            try {
+                val result = withContext(Dispatchers.IO) { runCatching { block(active) } }
+                result.onFailure { error ->
+                    if (error is PairingExpiredException) {
+                        _state.update { it.copy(pairingExpired = true, connected = false) }
+                        polling?.cancel()
+                    } else {
+                        _state.update { it.copy(error = error.message ?: "Command failed") }
+                    }
+                }
+                if (result.isSuccess) refresh()
+            } finally {
+                if (commandsInFlight.decrementAndGet() == 0) {
+                    _state.update { it.copy(busy = false) }
                 }
             }
-            _state.update { it.copy(busy = false) }
-            if (result.isSuccess) refresh()
         }
     }
 }

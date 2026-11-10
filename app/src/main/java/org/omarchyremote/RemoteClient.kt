@@ -45,7 +45,8 @@ data class Pairing(
             val hostPort = authority.substringBefore('/')
             val host = hostPort.substringBefore(':')
             val port = hostPort.substringAfter(':', "8765").toIntOrNull() ?: return null
-            if (host.isBlank()) return null
+            if (host.isBlank() || host.any { it.isWhitespace() }) return null
+            if (port !in 1..65535) return null
 
             var token = ""
             var fingerprint = ""
@@ -139,6 +140,10 @@ class RemoteClient(private val pairing: Pairing) {
             // The certificate carries no SAN for the LAN address; the pin is the
             // identity check that matters, so hostname matching is deliberate off.
             .hostnameVerifier { _, _ -> true }
+            // A redirect must never forward the X-Token header to another
+            // origin; the pinned certificate is the only allowed server.
+            .followRedirects(false)
+            .followSslRedirects(false)
             .connectTimeout(5, TimeUnit.SECONDS)
             .readTimeout(8, TimeUnit.SECONDS)
             .build()
@@ -387,10 +392,28 @@ class RemoteClient(private val pairing: Pairing) {
         execute(request).use { response ->
             if (response.code == 401) throw PairingExpiredException("Pairing expired")
             if (!response.isSuccessful) return null
-            val bytes = response.body.bytes()
-            if (bytes.size > 4 * 1024 * 1024) return null
+            val body = response.body
+            if (body.contentLength() > MAX_ART_BYTES) return null
+            // Read through a bounded buffer: checking the size only after
+            // bytes() would already have allocated the whole response.
+            val buffer = okio.Buffer()
+            val source = body.source()
+            var total = 0L
+            while (total <= MAX_ART_BYTES) {
+                val read = source.read(buffer, MAX_ART_BYTES + 1 - total)
+                if (read <= 0L) break
+                total += read
+            }
+            if (total > MAX_ART_BYTES) return null
+            val bytes = buffer.readByteArray()
             return BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
         }
+    }
+
+    /** Releases the dispatcher and idle sockets when this pairing goes away. */
+    fun close() {
+        client.dispatcher.executorService.shutdown()
+        client.connectionPool.evictAll()
     }
 
 
@@ -443,6 +466,7 @@ class RemoteClient(private val pairing: Pairing) {
 
     companion object {
         private val JSON = "application/json; charset=utf-8".toMediaType()
+        private const val MAX_ART_BYTES = 4L * 1024 * 1024
     }
 }
 

@@ -28,6 +28,10 @@ object NotificationBridge {
 
 class NotifyListener : NotificationListenerService() {
 
+    private val pushExecutor = java.util.concurrent.Executors.newSingleThreadExecutor()
+    private var pushRunning = false
+    private var pushAgain = false
+
     override fun onListenerConnected() {
         NotificationBridge.register(this)
         pushAll()
@@ -35,6 +39,11 @@ class NotifyListener : NotificationListenerService() {
 
     override fun onListenerDisconnected() {
         NotificationBridge.unregister(this)
+    }
+
+    override fun onDestroy() {
+        pushExecutor.shutdownNow()
+        super.onDestroy()
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
@@ -68,9 +77,27 @@ class NotifyListener : NotificationListenerService() {
         }
         val target = NotificationBridge.client ?: return
 
-        Thread {
-            runCatching { target.pushNotifications(items) }
-        }.start()
+        // Notification bursts (progress cards, group updates) used to start one
+        // thread and HTTP request each. Serialize them and coalesce the queue.
+        synchronized(this) {
+            if (pushRunning) {
+                pushAgain = true
+                return
+            }
+            pushRunning = true
+        }
+        if (pushExecutor.isShutdown) return
+        pushExecutor.execute {
+            try {
+                runCatching { target.pushNotifications(items) }
+            } finally {
+                val again = synchronized(this) {
+                    pushRunning = false
+                    pushAgain.also { pushAgain = false }
+                }
+                if (again) pushAll()
+            }
+        }
     }
 
     private fun appLabel(sbn: StatusBarNotification): String {
@@ -95,6 +122,13 @@ class NotifyListener : NotificationListenerService() {
         if (flags and Notification.FLAG_ONGOING_EVENT != 0) return null
         if (flags and Notification.FLAG_GROUP_SUMMARY != 0) return null
 
+        // Only messages belong on the computer. Forwarding every notification
+        // with a title/text also sent OTPs, bank alerts, email previews, and
+        // password-manager cards over the LAN.
+        val messageLike = isMessageLike(notification)
+        val smsPackage = isSmsPackage(sbn.packageName)
+        if (!messageLike && !smsPackage) return null
+
         val title = (extras.getCharSequence(Notification.EXTRA_TITLE)
             ?: extras.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE))
             ?.toString().orEmpty().trim()
@@ -111,8 +145,10 @@ class NotifyListener : NotificationListenerService() {
             // that permission is granted; otherwise a placeholder is forwarded so
             // the message still reaches the computer and can be answered.
             remoteViewText(notification)?.let { return it }
-            latestSmsText()?.let { return it }
-            if (isMessageLike(notification)) {
+            // Never attach the newest SMS to an unrelated notification. Only
+            // the SMS app's own custom-layout card may use this fallback.
+            if (smsPackage) latestSmsText()?.let { return it }
+            if (messageLike) {
                 return appLabel(sbn) to "New message"
             }
             return null
@@ -128,6 +164,14 @@ class NotifyListener : NotificationListenerService() {
     private fun isMessageLike(notification: Notification): Boolean {
         if (notification.category == Notification.CATEGORY_MESSAGE) return true
         return replyAction(notification) != null
+    }
+
+    /** The default SMS app, or a package name that clearly belongs to SMS/MMS. */
+    private fun isSmsPackage(packageName: String): Boolean {
+        val default = android.provider.Telephony.Sms.getDefaultSmsPackage(this)
+        if (default != null && packageName == default) return true
+        val lower = packageName.lowercase(java.util.Locale.ROOT)
+        return lower.contains("sms") || lower.contains("mms") || lower.contains("messaging")
     }
 
     /**
@@ -243,10 +287,17 @@ class NotifyListener : NotificationListenerService() {
             it.semanticAction == Notification.Action.SEMANTIC_ACTION_MARK_AS_READ
         }
         val labelled = actions.firstOrNull { action ->
-            val label = action.title?.toString()?.lowercase(java.util.Locale.ROOT).orEmpty()
-            label.contains("mark as read") || label.contains("read") ||
-                label.contains("okundu") || label.contains("görüldü") ||
-                label.contains("seen") || label.contains("opened")
+            val label = action.title?.toString()
+                ?.trim()
+                ?.trimEnd('.', '…')
+                ?.lowercase(java.util.Locale.ROOT)
+                .orEmpty()
+            // Exact labels only. A substring match on "read" also matched
+            // "Unread", "Read aloud", and "Forward", which are not mark-read.
+            label == "mark as read" || label == "mark read" ||
+                label == "read" || label == "seen" || label == "opened" ||
+                label == "okundu" || label == "görüldü" ||
+                label.startsWith("mark as read") || label.startsWith("mark read")
         }
 
         val chosen = semantic ?: labelled

@@ -36,11 +36,18 @@ class MediaNotificationService : Service() {
                 return
             }
             pending = state
-            val intent = Intent(context, MediaNotificationService::class.java)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                context.startForegroundService(intent)
-            } else {
-                context.startService(intent)
+            // Only start the service once. Calling startForegroundService() on
+            // every one-second poll can throw when the app is in the background
+            // (screen off), even though the service is already running.
+            if (instance == null) {
+                val intent = Intent(context, MediaNotificationService::class.java)
+                runCatching {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        context.startForegroundService(intent)
+                    } else {
+                        context.startService(intent)
+                    }
+                }
             }
             instance?.render(state)
         }
@@ -78,8 +85,15 @@ class MediaNotificationService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        startForeground(ID, build(current))
-        return START_STICKY
+        val state = current
+        if (state == null) {
+            // A system restart after process death has no track to show; do not
+            // leave a permanent "Omarchy Remote" foreground notification.
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        startForeground(ID, build(state))
+        return START_NOT_STICKY
     }
 
     override fun onBind(intent: Intent?): IBinder? = null

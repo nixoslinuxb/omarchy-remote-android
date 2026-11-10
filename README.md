@@ -195,3 +195,18 @@ Gradle 10 concern for the plugin, not this app.
 - One computer at a time. Unpair to switch.
 - The app polls once per second; it is not a push connection.
 - The phone must run Android 16 (API 36); older versions are not supported.
+
+## Signing safety
+
+The release key never lives in this repository. `keystore.properties` is
+recreated from a password manager for a release build and deleted afterwards.
+
+To keep it that way, enable the bundled hook once per clone:
+
+```bash
+git config core.hooksPath githooks
+```
+
+It refuses to commit `keystore.properties`, `*.jks`, `*.keystore`, `*.p12`,
+`*.pfx`, private keys, and any file that stages a literal `storePassword=` or
+`keyPassword=` value.

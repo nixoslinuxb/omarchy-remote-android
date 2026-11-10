@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+# Refuse to commit signing material or hard-coded secrets.
+#
+# This repository is public and the release signing key is deliberately kept
+# out of it: keystore.properties is recreated from the password manager for a
+# release build and deleted afterwards. A single `git add -f` would publish it
+# forever, so the check runs on every commit.
+#
+# Enable once per clone:
+#   git config core.hooksPath githooks
+set -uo pipefail
+
+fail=0
+
+blocked_names() {
+    case "$1" in
+        keystore.properties|*keystore.properties) return 0 ;;
+        *.jks|*.keystore|*.p12|*.pfx) return 0 ;;
+        id_rsa|id_ecdsa|id_ed25519|*.pem|*.key) return 0 ;;
+    esac
+    return 1
+}
+
+while IFS= read -r -d '' path; do
+    if blocked_names "$path"; then
+        printf 'pre-commit: refusing to commit signing material: %s\n' "$path" >&2
+        fail=1
+    fi
+done < <(git diff --cached --name-only --diff-filter=ACMR -z)
+
+# A password pasted into keystore.properties or a build script would still be a
+# secret even under another name. Look for the properties that carry it.
+if [ "$fail" -eq 0 ]; then
+    while IFS= read -r -d '' path; do
+        case "$path" in
+            *.png|*.jpg|*.jpeg|*.webp|*.gif|*.jar|*.apk|*.aab|*.zip|*.gz) continue ;;
+        esac
+        # `storePassword = keystoreProperties.getProperty(...)` and
+        # `storePassword=...` in docs are fine; a literal value is not.
+        if git diff --cached -- "$path" \
+            | grep -E '^\+.*(storePassword|keyPassword)[[:space:]]*=[[:space:]]*[^.[:space:]]{6,}' \
+            | grep -qvE 'getProperty|System\.getenv|getenv\(|=\$'; then
+            printf 'pre-commit: a real signing password looks staged in %s\n' "$path" >&2
+            printf '            keep it in the password manager, not in the repository.\n' >&2
+            fail=1
+        fi
+    done < <(git diff --cached --name-only --diff-filter=ACMR -z)
+fi
+
+if [ "$fail" -ne 0 ]; then
+    printf '\nCommit blocked. Unstage the file with: git restore --staged <file>\n' >&2
+    exit 1
+fi

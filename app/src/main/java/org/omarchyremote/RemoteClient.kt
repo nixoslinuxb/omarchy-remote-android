@@ -105,6 +105,10 @@ data class PhoneNotification(
     val app: String,
     val title: String,
     val text: String,
+    /** The notification exposes a text Reply action. */
+    val canReply: Boolean = false,
+    /** The notification exposes a Mark-as-read / Mark-as-seen action. */
+    val canRead: Boolean = false,
 )
 
 data class NotifyAction(
@@ -320,6 +324,8 @@ class RemoteClient(private val pairing: Pairing) {
                     .put("app", item.app)
                     .put("title", item.title)
                     .put("text", item.text)
+                    .put("canReply", item.canReply)
+                    .put("canRead", item.canRead)
             )
         }
         post("/api/notify", JSONObject().put("items", array).toString())

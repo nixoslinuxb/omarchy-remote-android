@@ -66,12 +66,18 @@ class NotifyListener : NotificationListenerService() {
         }
         for (sbn in active) {
             val content = messagingContent(sbn) ?: continue
+            val notification = sbn.notification
             items.add(
                 PhoneNotification(
                     key = sbn.key,
                     app = appLabel(sbn),
                     title = content.first,
                     text = content.second,
+                    // Only advertise the actions the notification actually has.
+                    // The desktop used to draw Reply/Mark read on every card,
+                    // including calendar reminders that support neither.
+                    canReply = notification != null && replyAction(notification) != null,
+                    canRead = notification != null && readAction(notification) != null,
                 )
             )
         }
@@ -281,12 +287,25 @@ class NotifyListener : NotificationListenerService() {
      */
     fun markRead(key: String) {
         val notification = find(key)?.notification
-        val actions = notification?.actions ?: emptyArray()
+        val chosen = notification?.let { readAction(it) }
+        if (chosen != null) {
+            val sent = runCatching<Unit> { chosen.actionIntent.send() }.isSuccess
+            if (sent) {
+                cancelNotification(key)
+                return
+            }
+        }
+        runCatching { cancelNotification(key) }
+    }
 
+    /** The notification's own Mark-as-read action, if it exposes one. */
+    private fun readAction(notification: Notification): Notification.Action? {
+        val actions = notification.actions ?: return null
         val semantic = actions.firstOrNull {
             it.semanticAction == Notification.Action.SEMANTIC_ACTION_MARK_AS_READ
         }
-        val labelled = actions.firstOrNull { action ->
+        if (semantic != null) return semantic
+        return actions.firstOrNull { action ->
             val label = action.title?.toString()
                 ?.trim()
                 ?.trimEnd('.', '…')
@@ -299,16 +318,6 @@ class NotifyListener : NotificationListenerService() {
                 label == "okundu" || label == "görüldü" ||
                 label.startsWith("mark as read") || label.startsWith("mark read")
         }
-
-        val chosen = semantic ?: labelled
-        if (chosen != null) {
-            val sent = runCatching<Unit> { chosen.actionIntent.send() }.isSuccess
-            if (sent) {
-                cancelNotification(key)
-                return
-            }
-        }
-        runCatching { cancelNotification(key) }
     }
 
     private fun find(key: String): StatusBarNotification? {

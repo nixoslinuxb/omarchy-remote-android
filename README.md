@@ -44,6 +44,8 @@ Android 16 (API 36) only, written in Kotlin with Jetpack Compose.
   `READ_SMS`, and "Mark read" fires the app's own mark-as-read action.
 - **Trackpad page**: the mouse icon opens a pad where dragging moves the
   computer's pointer exactly, with left / middle / right click buttons.
+  **Scroll**: keep one finger down on the pad and drag a second finger up or
+  down.
 - **Keyboard on the trackpad page**: the keyboard icon in the top-right opens
   the phone keyboard and types into the computer's focused window; tap it again
   to close. Backspace and Return are sent as real keys.

@@ -1,8 +1,8 @@
 package org.omarchyremote
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -46,6 +46,7 @@ import androidx.compose.ui.unit.sp
 fun MouseScreen(
     onMove: (Float, Float) -> Unit,
     onClick: (String) -> Unit,
+    onScroll: (Int) -> Unit,
     onType: (String) -> Unit,
     onKey: (String) -> Unit,
     onOpenShortcuts: () -> Unit,
@@ -143,28 +144,75 @@ fun MouseScreen(
                     .weight(1f)
                     .glassPanel(RoundedCornerShape(28.dp))
                     .pointerInput(Unit) {
-                        detectDragGestures(
-                            onDragStart = { offset ->
-                                lastX = (offset.x / size.width).coerceIn(0f, 1f)
-                                lastY = (offset.y / size.height).coerceIn(0f, 1f)
-                                onMove(lastX, lastY)
-                            },
-                            onDrag = { change, _ ->
-                                change.consume()
-                                lastX = (change.position.x / size.width).coerceIn(0f, 1f)
-                                lastY = (change.position.y / size.height).coerceIn(0f, 1f)
-                                onMove(lastX, lastY)
-                            },
-                        )
-                    }
-                    .pointerInput(Unit) {
-                        // A tap on the pad is a left click, like a real trackpad.
-                        detectTapGestures(onTap = { onClick("left") })
+                        // One finger moves the pointer. Holding one finger down
+                        // and dragging a second one up or down scrolls, the way a
+                        // trackpad with a held click does.
+                        val notch = 42.dp.toPx()
+                        val tapSlop = 18.dp.toPx()
+                        awaitEachGesture {
+                            val first = awaitFirstDown(requireUnconsumed = false)
+                            var anchor = first.id
+                            var lastPxX = first.position.x
+                            var lastPxY = first.position.y
+                            var scrolling = false
+                            var scrollLastY = 0f
+                            var accum = 0f
+                            var travel = 0f
+
+                            lastX = (lastPxX / size.width).coerceIn(0f, 1f)
+                            lastY = (lastPxY / size.height).coerceIn(0f, 1f)
+                            onMove(lastX, lastY)
+
+                            var event = awaitPointerEvent()
+                            while (event.changes.any { it.pressed }) {
+                                val pressed = event.changes.filter { it.pressed }
+                                pressed.forEach { it.consume() }
+
+                                if (pressed.size >= 2) {
+                                    // Second finger arrived: switch to scrolling for
+                                    // the rest of this gesture.
+                                    if (!scrolling) {
+                                        scrolling = true
+                                        accum = 0f
+                                        scrollLastY = pressed.firstOrNull { it.id != anchor }
+                                            ?.position?.y ?: scrollLastY
+                                    }
+                                    val follower = pressed.firstOrNull { it.id != anchor }
+                                    if (follower != null) {
+                                        accum += follower.position.y - scrollLastY
+                                        scrollLastY = follower.position.y
+                                        val ticks = (accum / notch).toInt()
+                                        if (ticks != 0) {
+                                            accum -= ticks * notch
+                                            onScroll(ticks)
+                                        }
+                                    }
+                                    // The anchor may have lifted; follow the survivor.
+                                    if (pressed.none { it.id == anchor }) {
+                                        anchor = pressed.first().id
+                                        pressed.firstOrNull { it.id != anchor }
+                                            ?.let { scrollLastY = it.position.y }
+                                    }
+                                } else if (pressed.size == 1 && !scrolling) {
+                                    val change = pressed.first()
+                                    travel += kotlin.math.abs(change.position.x - lastPxX) +
+                                        kotlin.math.abs(change.position.y - lastPxY)
+                                    lastPxX = change.position.x
+                                    lastPxY = change.position.y
+                                    lastX = (lastPxX / size.width).coerceIn(0f, 1f)
+                                    lastY = (lastPxY / size.height).coerceIn(0f, 1f)
+                                    onMove(lastX, lastY)
+                                }
+                                event = awaitPointerEvent()
+                            }
+                            // A tap on the pad is a left click, like a real trackpad.
+                            if (!scrolling && travel < tapSlop) onClick("left")
+                        }
                     },
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
-                    "Drag anywhere to move the pointer",
+                    "Drag to move · hold one finger, drag another to scroll",
                     color = OmarchyMuted.copy(alpha = 0.55f),
                     fontSize = 13.sp,
                     textAlign = TextAlign.Center,

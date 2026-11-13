@@ -389,6 +389,11 @@ class RemoteClient(private val pairing: Pairing) {
         post("/api/pointer", JSONObject().put("op", "click").put("button", button).toString())
     }
 
+    /** Positive ticks scroll down; one tick is one wheel notch. */
+    fun pointerScroll(ticks: Int) {
+        post("/api/pointer", JSONObject().put("op", "scroll").put("ticks", ticks).toString())
+    }
+
     fun ackOutbox(id: String) {
         post("/api/outbox/ack", JSONObject().put("id", id).toString())
     }

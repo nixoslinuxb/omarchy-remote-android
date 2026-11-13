@@ -284,6 +284,7 @@ private fun App(
         MouseScreen(
             onMove = { x, y -> viewModel.pointerMove(x, y) },
             onClick = { button -> viewModel.pointerClick(button) },
+            onScroll = { ticks -> viewModel.pointerScroll(ticks) },
             onType = { text -> viewModel.typeText(text) },
             onKey = { key -> viewModel.typeKey(key) },
             onOpenShortcuts = { showShortcuts = true },

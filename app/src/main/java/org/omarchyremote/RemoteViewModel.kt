@@ -22,6 +22,7 @@ import java.util.concurrent.atomic.AtomicInteger
 private sealed interface PointerEvent {
     data class Move(val x: Float, val y: Float) : PointerEvent
     data class Click(val button: String) : PointerEvent
+    data class Scroll(val ticks: Int) : PointerEvent
 }
 
 private sealed interface TypedEvent {
@@ -151,6 +152,7 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
                         when (event) {
                             is PointerEvent.Move -> active.pointerMove(event.x, event.y)
                             is PointerEvent.Click -> active.pointerClick(event.button)
+                            is PointerEvent.Scroll -> active.pointerScroll(event.ticks)
                         }
                     }
                 }
@@ -497,6 +499,11 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
 
     fun pointerClick(button: String) {
         pointerEvents.trySend(PointerEvent.Click(button))
+    }
+
+    /** One notch of wheel; positive scrolls down. */
+    fun pointerScroll(ticks: Int) {
+        if (ticks != 0) pointerEvents.trySend(PointerEvent.Scroll(ticks))
     }
 
     fun selectPlayer(id: String) {

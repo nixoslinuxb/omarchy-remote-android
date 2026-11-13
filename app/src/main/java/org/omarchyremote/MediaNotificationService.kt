@@ -73,6 +73,11 @@ class MediaNotificationService : Service() {
                 // The lock screen and the shade draw a seek bar from this.
                 override fun onSeekTo(pos: Long) = RemoteActions.seekTo(pos)
             })
+            // Which screen the system opens when the media control is tapped
+            // (HyperOS "dynamic island" pill, lock screen, shade, Bluetooth
+            // headset UI). Without this the system had no target and launched
+            // an unrelated app such as the browser.
+            setSessionActivity(openApp())
             isActive = true
         }
 
@@ -145,6 +150,7 @@ class MediaNotificationService : Service() {
             .setVisibility(Notification.VISIBILITY_PUBLIC)
             .setOngoing(true)
             .setShowWhen(false)
+            .setContentIntent(openApp())
             .addAction(
                 notificationAction(
                     android.R.drawable.ic_media_previous, "Previous",
@@ -172,6 +178,21 @@ class MediaNotificationService : Service() {
             )
         state?.artwork?.let { builder.setLargeIcon(it) }
         return builder.build()
+    }
+
+    /** Tapping the media card returns to this app, never a browser. */
+    private fun openApp(): PendingIntent {
+        val intent = Intent(this, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                Intent.FLAG_ACTIVITY_SINGLE_TOP
+        }
+        return PendingIntent.getActivity(
+            this,
+            0,
+            intent,
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
     }
 
     private fun notificationAction(icon: Int, title: String, command: String): Notification.Action {

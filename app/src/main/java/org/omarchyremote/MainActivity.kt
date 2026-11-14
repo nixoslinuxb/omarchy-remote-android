@@ -266,6 +266,7 @@ private fun App(
         ShortcutsScreen(
             load = { onLoaded -> viewModel.loadShortcuts(onLoaded) },
             onRun = { id -> viewModel.runShortcut(id) },
+            onChord = { mods, key -> viewModel.typeChord(mods, key) },
             onBack = {
                 hideKeyboard(windowView)
                 showShortcuts = false

@@ -28,6 +28,7 @@ private sealed interface PointerEvent {
 private sealed interface TypedEvent {
     data class Text(val text: String) : TypedEvent
     data class Key(val key: String) : TypedEvent
+    data class Chord(val mods: List<String>, val key: String) : TypedEvent
 }
 
 data class RemoteUiState(
@@ -170,6 +171,7 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
                         when (event) {
                             is TypedEvent.Text -> active.typeText(event.text)
                             is TypedEvent.Key -> active.typeKey(event.key)
+                            is TypedEvent.Chord -> active.typeKey(event.key, event.mods)
                         }
                     }
                 }
@@ -495,6 +497,11 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
 
     fun typeKey(key: String) {
         typingEvents.trySend(TypedEvent.Key(key))
+    }
+
+    /** A key with modifiers, e.g. ctrl+Tab for switching browser tabs. */
+    fun typeChord(mods: List<String>, key: String) {
+        typingEvents.trySend(TypedEvent.Chord(mods, key))
     }
 
     fun pointerClick(button: String) {

@@ -381,8 +381,12 @@ class RemoteClient(private val pairing: Pairing) {
         post("/api/type", JSONObject().put("text", text).toString())
     }
 
-    fun typeKey(key: String) {
-        post("/api/type", JSONObject().put("key", key).toString())
+    fun typeKey(key: String, mods: List<String> = emptyList()) {
+        val body = JSONObject().put("key", key)
+        if (mods.isNotEmpty()) {
+            body.put("mods", org.json.JSONArray(mods))
+        }
+        post("/api/type", body.toString())
     }
 
     fun pointerClick(button: String) {

@@ -38,8 +38,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -168,11 +170,31 @@ fun RemoteScreen(
             ) {
                 val art = state.artwork
                 if (art != null) {
+                    // Many players (Chromium's YouTube session in particular)
+                    // publish a very small thumbnail, so blowing it up to fill a
+                    // square both crops the picture and shows the pixels. Fill
+                    // the square with a blurred copy and draw the real image
+                    // whole, at its aspect ratio.
                     Image(
                         bitmap = art.asImageBitmap(),
                         contentDescription = null,
                         contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(30.dp)),
+                        filterQuality = FilterQuality.High,
+                        alpha = 0.55f,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clip(RoundedCornerShape(30.dp))
+                            .blur(38.dp),
+                    )
+                    Image(
+                        bitmap = art.asImageBitmap(),
+                        contentDescription = null,
+                        contentScale = ContentScale.Fit,
+                        filterQuality = FilterQuality.High,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(10.dp)
+                            .clip(RoundedCornerShape(22.dp)),
                     )
                 } else {
                     AssetIcon(
@@ -547,6 +569,7 @@ private fun DynamicIsland(
                         bitmap = artwork.asImageBitmap(),
                         contentDescription = null,
                         contentScale = ContentScale.Crop,
+                        filterQuality = FilterQuality.High,
                         modifier = Modifier.fillMaxSize(),
                     )
                 } else {

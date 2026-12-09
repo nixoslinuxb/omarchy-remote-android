@@ -6,6 +6,17 @@ phone becomes a remote for whatever is playing there.
 
 Android 16 (API 36) only, written in Kotlin with Jetpack Compose.
 
+<p align="center">
+  <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/1.jpg" width="19%" alt="Trackpad page" />
+  <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/2.jpg" width="19%" alt="Shortcuts from the Omarchy keybindings" />
+  <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/3.jpg" width="19%" alt="Browser chords" />
+  <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/4.jpg" width="19%" alt="Terminal page" />
+  <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/5.jpg" width="19%" alt="Trackpad with the phone keyboard open" />
+</p>
+
+Trackpad, the Omarchy keybinding list, browser chords, the terminal page, and the
+trackpad with the phone keyboard open.
+
 ## Design
 
 - **App icon**: Omarchy's own square mark, taken from the installed asset

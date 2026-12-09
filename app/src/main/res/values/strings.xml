@@ -7,6 +7,8 @@
     <string name="mirror_running">Mirroring the screen</string>
     <string name="mirror_running_detail">The computer can see this screen and, with accessibility on, drive it</string>
     <string name="mirror_stop">Stop</string>
+    <string name="mirror_control_missing">Mirror control is off</string>
+    <string name="mirror_control_missing_detail">Tap to turn on the accessibility service so clicks and typing from the computer reach this phone</string>
     <string name="mirror_accessibility_label">Mirror control</string>
     <string name="mirror_accessibility_description">Lets the mirror window on the computer tap, swipe and type on this phone. Nothing is read or recorded; the service only injects touches and text that the computer sends.</string>
 </resources>

@@ -1,0 +1,5 @@
+- Mirroring now uses the phone's hardware H.265 encoder instead of H.264,
+  which is sharper at the same bandwidth and much lighter on the phone.
+  H.264 remains a fallback for devices without an HEVC encoder.
+- The app tells you when mirror control is off, with a tap to open the
+  accessibility settings.

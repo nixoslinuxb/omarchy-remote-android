@@ -8,11 +8,13 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.provider.Settings
 import android.graphics.Point
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
 import android.media.MediaCodec
 import android.media.MediaCodecInfo
+import android.media.MediaCodecList
 import android.media.MediaFormat
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
@@ -20,6 +22,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.IBinder
+import android.util.Log
 import android.view.WindowManager
 import kotlinx.coroutines.runBlocking
 import okhttp3.Call
@@ -45,12 +48,14 @@ import java.util.concurrent.TimeUnit
 class MirrorService : Service() {
 
     companion object {
+        const val TAG = "OmarchyMirror"
         const val ACTION_START = "org.omarchyremote.MIRROR_START"
         const val ACTION_STOP = "org.omarchyremote.MIRROR_STOP"
         const val EXTRA_RESULT_CODE = "resultCode"
         const val EXTRA_RESULT_DATA = "resultData"
         private const val CHANNEL = "mirror"
         private const val NOTIFICATION_ID = 42
+        private const val NOTIFICATION_CONTROL = 43
 
         @Volatile
         var streaming: Boolean = false
@@ -118,6 +123,11 @@ class MirrorService : Service() {
                 created.start()
                 streaming = true
                 lastError = null
+                Log.i(TAG, "mirror started for ${pairing.host}:${pairing.port}")
+                // Without the accessibility service the window shows the
+                // screen but clicks and typing do nothing, which looks like a
+                // broken mirror. Say so where the user will see it.
+                if (!MirrorInput.available()) notifyControlMissing()
             }
             ACTION_STOP -> {
                 stopEngine()
@@ -134,6 +144,25 @@ class MirrorService : Service() {
         handler?.post { worker?.quitSafely() }
         worker = null
         super.onDestroy()
+    }
+
+    private fun notifyControlMissing() {
+        val manager = getSystemService(NotificationManager::class.java) ?: return
+        val open = PendingIntent.getActivity(
+            this,
+            2,
+            Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val notification = Notification.Builder(this, CHANNEL)
+            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setContentTitle(getString(R.string.mirror_control_missing))
+            .setContentText(getString(R.string.mirror_control_missing_detail))
+            .setContentIntent(open)
+            .setAutoCancel(true)
+            .build()
+        manager.notify(NOTIFICATION_CONTROL, notification)
     }
 
     private fun stopEngine() {
@@ -213,8 +242,13 @@ private class MirrorEngine(
     private val onFatal: (String) -> Unit,
 ) {
     private companion object {
-        const val MIME = MediaFormat.MIMETYPE_VIDEO_AVC
-        const val BIT_RATE = 12_000_000
+        const val TAG = MirrorService.TAG
+        // H.265 is the point: every phone that runs Android 16 has a hardware
+        // HEVC encoder, and at the same quality it needs roughly half the
+        // bitrate of H.264. The codec actually used is written into the stream
+        // header so the viewer picks the matching decoder.
+        val PREFERRED = listOf(MediaFormat.MIMETYPE_VIDEO_HEVC, MediaFormat.MIMETYPE_VIDEO_AVC)
+        const val BIT_RATE = 8_000_000
         const val FRAME_RATE = 30
         const val I_FRAME_SECONDS = 1
     }
@@ -227,6 +261,8 @@ private class MirrorEngine(
     private var stopped = false
 
     private var codec: MediaCodec? = null
+    private var codecName: String? = null
+    private var mime: String = MediaFormat.MIMETYPE_VIDEO_HEVC
     private var display: VirtualDisplay? = null
     private var size: Point = Point(0, 0)
     private var uploadCall: Call? = null
@@ -291,8 +327,45 @@ private class MirrorEngine(
         }
     }
 
+    /**
+     * The best hardware encoder for this device, HEVC first.
+     *
+     * MediaCodec.createEncoderByType() is allowed to return a software codec,
+     * and a software HEVC encoder cannot keep up with a mirror at 30 fps while
+     * the phone is also busy. Ask the codec list for one that is hardware
+     * accelerated, then create that exact codec by name.
+     */
+    private fun pickEncoder(): Pair<MediaCodec, String> {
+        val list = MediaCodecList(MediaCodecList.REGULAR_CODECS)
+        for (candidate in PREFERRED) {
+            val hardware = list.codecInfos.firstOrNull { info ->
+                info.isEncoder && info.isHardwareAccelerated &&
+                    info.supportedTypes.any { it.equals(candidate, ignoreCase = true) }
+            }
+            if (hardware != null) {
+                val created = runCatching { MediaCodec.createByCodecName(hardware.name) }
+                if (created.isSuccess) return created.getOrThrow() to candidate
+            }
+        }
+        // No hardware encoder for either format: fall back to whatever the
+        // platform offers rather than leaving the mirror without video.
+        for (candidate in PREFERRED) {
+            val created = runCatching {
+                MediaCodec.createEncoderByType(candidate)
+            }
+            if (created.isSuccess) {
+                Log.w(TAG, "no hardware encoder for $candidate; using software")
+                return created.getOrThrow() to candidate
+            }
+        }
+        throw IllegalStateException("No H.265 or H.264 encoder on this device")
+    }
+
     private fun startEncoder(target: Point) {
-        val format = MediaFormat.createVideoFormat(MIME, target.x, target.y).apply {
+        val (created, selectedMime) = pickEncoder()
+        mime = selectedMime
+        codecName = created.name
+        val format = MediaFormat.createVideoFormat(mime, target.x, target.y).apply {
             setInteger(
                 MediaFormat.KEY_COLOR_FORMAT,
                 MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface,
@@ -306,14 +379,14 @@ private class MirrorEngine(
             )
             // A still screen must not stall the decoder waiting for a frame.
             setLong(MediaFormat.KEY_REPEAT_PREVIOUS_FRAME_AFTER, 200_000)
-            // Repeat SPS/PPS in front of every keyframe so a decoder that joins
-            // late, or one that lost a packet, can resynchronise on its own.
+            // Repeat SPS/PPS/VPS in front of every keyframe so a decoder that
+            // joins late, or one that lost a packet, can resynchronise.
             setInteger(MediaFormat.KEY_PREPEND_HEADER_TO_SYNC_FRAMES, 1)
         }
-        val created = MediaCodec.createEncoderByType(MIME)
         created.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
         val surface = created.createInputSurface()
         created.start()
+        Log.i(TAG, "encoder $codecName mime=$mime ${target.x}x${target.y}")
 
         val density = context.resources.displayMetrics.densityDpi
         display = projection.createVirtualDisplay(
@@ -405,6 +478,7 @@ private class MirrorEngine(
                     register = { uploadCall = it },
                 ) { sink -> pump(sink) }
             }
+            result.onFailure { Log.w(TAG, "upload ended: ${it.message}", it) }
             if (result.isFailure && !stopped) {
                 // A dropped Wi-Fi link must not end the session: pause, then
                 // reconnect and keep capturing.
@@ -418,7 +492,10 @@ private class MirrorEngine(
         // One JSON line up front: the viewer needs the frame size before the
         // first NAL, and a rotation starts a brand-new stream with a new size.
         val current = size
-        sink.writeUtf8("{\"w\":${current.x},\"h\":${current.y},\"fps\":$FRAME_RATE}\n")
+        val kind = if (mime.equals(MediaFormat.MIMETYPE_VIDEO_HEVC, true)) "hevc" else "h264"
+        sink.writeUtf8(
+            "{\"w\":${current.x},\"h\":${current.y},\"fps\":$FRAME_RATE,\"codec\":\"$kind\"}\n"
+        )
         sink.flush()
         while (!stopped) {
             val chunk = queue.poll(500, TimeUnit.MILLISECONDS) ?: continue
@@ -436,6 +513,7 @@ private class MirrorEngine(
                     register = { inputCall = it },
                 ) { source -> consumeInput(source) }
             }
+            result.onFailure { Log.w(TAG, "input stream ended: ${it.message}", it) }
             if (result.isFailure && !stopped) {
                 Thread.sleep(1_000)
             }
@@ -443,11 +521,19 @@ private class MirrorEngine(
     }
 
     private fun consumeInput(source: BufferedSource) {
+        var dropped = 0
         while (!stopped) {
             val line = source.readUtf8Line() ?: break
             if (line.isBlank()) continue
             val event = runCatching { JSONObject(line) }.getOrNull() ?: continue
-            val injector = MirrorInput.instance ?: continue
+            val injector = MirrorInput.instance
+            if (injector == null) {
+                // Say it once per stream instead of dropping input silently.
+                if (dropped++ == 0) {
+                    Log.w(TAG, "input received but the accessibility service is off")
+                }
+                continue
+            }
             when (event.optString("t")) {
                 "tap" -> injector.tap(
                     event.optDouble("x", .5).toFloat(),

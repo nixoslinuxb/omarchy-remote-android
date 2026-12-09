@@ -1,0 +1,26 @@
+Turns an Android 16 phone into a remote control for a computer running
+Omarchy with the yhcramo.remote bar plugin.
+
+Everything runs on your own Wi-Fi: the phone talks to the computer directly
+over a TLS connection whose certificate is pinned to the fingerprint shown in
+the QR code on screen. There is no account, no cloud service and no traffic
+leaving the local network.
+
+Pairing is done once by scanning the QR code the computer shows; the app then
+keeps the pairing across restarts and temporary network loss.
+
+Features:
+
+* Play, pause, previous and next, plus a seek bar and a volume slider with long-press to mute
+* Media controls in the notification shade and on the lock screen, including a working seek bar
+* Choose which player or browser tab the remote drives when several publish media at once
+* Trackpad page: pointer movement, left/middle/right click, two-finger scrolling
+* Phone keyboard typing into the computer's focused window
+* Shortcut page listing the Omarchy keybindings, searchable, plus common in-app chords
+* Terminal page: type a command on the phone and run it on the computer
+* Messaging notifications forwarded from the phone, with reply and mark-as-read actions
+* Send and receive the clipboard
+* Send files and photos to the computer, receive files queued on the computer with a real Android notification when a transfer finishes
+
+The computer side is Omarchy and its yhcramo.remote bar plugin; the app needs
+Android 16 (API 36).

@@ -1,0 +1,9 @@
+First release submitted to F-Droid.
+
+- Media remote for an Omarchy computer: play/pause, previous/next, seek bar,
+  volume, player picker, lock-screen controls
+- Trackpad page with pointer, clicks, two-finger scroll and phone keyboard
+- Shortcuts and terminal pages
+- Messaging notification forwarding with reply and mark as read
+- Clipboard send/receive, file send/receive
+- QR pairing with certificate pinning, no account and no cloud

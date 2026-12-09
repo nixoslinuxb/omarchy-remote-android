@@ -9,20 +9,28 @@ plugins {
 // Release signing.
 //
 // The signing password is kept only in the password manager; keystore.properties
-// is recreated from it for a release build and deleted again afterwards. So a
-// release build with no signing material must FAIL HERE, and never fall back to
-// an unsigned variant: adb would refuse that APK, or a stale signed APK from an
-// earlier build could be installed by mistake. Debug and tooling tasks (tasks,
-// lint, assembleDebug) work without the file.
+// is recreated from it for a release build and deleted again afterwards. Without
+// that file a release build is left UNSIGNED, which is what every downstream
+// builder needs: F-Droid and other repositories compile from source and sign the
+// APK with their own key. For a local release install, ask for signing first:
+//
+//     ./gradlew :app:assembleRelease -Pomarchy.requireSigning
+//
+// Then a missing keystore.properties fails the build here, instead of quietly
+// producing an APK that adb would refuse or that a stale signed APK could be
+// confused with. Debug and tooling tasks (tasks, lint, assembleDebug) never
+// need the file.
 val keystorePropertiesFile = rootProject.file("keystore.properties")
 val releaseBuildRequested = gradle.startParameter.taskNames.any {
     it.contains("Release", ignoreCase = true)
 }
+val signingRequired = gradle.startParameter.projectProperties
+    .keys.any { it.equals("omarchy.requireSigning", ignoreCase = true) }
 
-if (releaseBuildRequested && !keystorePropertiesFile.exists()) {
+if (releaseBuildRequested && signingRequired && !keystorePropertiesFile.exists()) {
     throw GradleException(
         """
-        Release build needs signing material, but keystore.properties is missing.
+        Release build was asked to sign, but keystore.properties is missing.
 
         Restore it from your password manager, run the build, then delete it again:
 
@@ -40,7 +48,7 @@ val keystoreProperties = Properties().apply {
     }
 }
 
-if (releaseBuildRequested) {
+if (releaseBuildRequested && keystorePropertiesFile.exists()) {
     val missing = listOf("storeFile", "storePassword", "keyAlias", "keyPassword")
         .filter { keystoreProperties.getProperty(it).isNullOrBlank() }
     if (missing.isNotEmpty()) {
@@ -62,8 +70,8 @@ android {
         applicationId = "org.omarchyremote"
         minSdk = 36
         targetSdk = 36
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "1.0.1"
     }
 
     signingConfigs {

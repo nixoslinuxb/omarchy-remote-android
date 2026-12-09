@@ -144,7 +144,8 @@ Outputs:
 
 ```
 app/build/outputs/apk/debug/app-debug.apk
-app/build/outputs/apk/release/app-release.apk
+app/build/outputs/apk/release/app-release.apk            # signed
+app/build/outputs/apk/release/app-release-unsigned.apk   # unsigned
 ```
 
 Release signing reads `keystore.properties` from the project root:
@@ -156,8 +157,16 @@ keyAlias=omarchy-remote
 keyPassword=...
 ```
 
-Without that file the release build is produced unsigned. Both the keystore and
-its properties are git-ignored.
+Both the keystore and its properties are git-ignored.
+
+Without that file a plain `assembleRelease` produces an unsigned APK, which is
+what distributors build: F-Droid and other repositories compile from source and
+sign with their own key. For a local release install, ask for signing explicitly
+so a missing keystore fails instead of leaving you with an uninstallable APK:
+
+```bash
+./gradlew :app:assembleRelease -Pomarchy.requireSigning
+```
 
 ## Install
 

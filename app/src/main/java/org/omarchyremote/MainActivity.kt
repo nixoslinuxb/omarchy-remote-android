@@ -8,7 +8,6 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Bundle
-import android.provider.OpenableColumns
 import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -115,20 +114,9 @@ private fun App(
     var notifyAccess by remember { mutableStateOf(hasNotificationAccess(context)) }
 
     val filePicker = rememberLauncherForActivityResult(
-        ActivityResultContracts.OpenDocument()
-    ) { uri: Uri? ->
-        if (uri != null) {
-            val resolver = context.contentResolver
-            var name = "file"
-            val mime = resolver.getType(uri) ?: "application/octet-stream"
-            resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
-                if (cursor.moveToFirst()) {
-                    val index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                    if (index >= 0) name = cursor.getString(index) ?: name
-                }
-            }
-            viewModel.uploadFile(uri, name, mime)
-        }
+        ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris: List<Uri> ->
+        if (uris.isNotEmpty()) viewModel.uploadFiles(uris)
     }
 
     LaunchedEffect(pairing) {

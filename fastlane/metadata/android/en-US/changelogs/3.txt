@@ -1,0 +1,3 @@
+- Sending files: pick several at once and they are all sent, one after another,
+  with a "Sent n of m" counter. A failed upload stops the batch and says how
+  many made it.

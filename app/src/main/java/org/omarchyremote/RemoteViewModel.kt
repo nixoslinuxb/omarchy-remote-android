@@ -291,34 +291,70 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun uploadFile(uri: android.net.Uri, name: String, mime: String) {
+    /**
+     * Sends picked documents to the computer, one after another.
+     *
+     * The picker hands over several at a time, so a multi-selection must not
+     * silently collapse to its first file. Uploads run in sequence rather than
+     * in parallel: the computer stages each one as it arrives, and sending them
+     * one at a time keeps the order the files were picked and never splits the
+     * connection between two large transfers.
+     */
+    fun uploadFiles(uris: List<android.net.Uri>) {
+        if (uris.isEmpty()) return
         val active = client ?: return
         val resolver = getApplication<Application>().contentResolver
         viewModelScope.launch {
-            showNotice("Sending $name…")
-            val result = withContext(Dispatchers.IO) {
-                runCatching {
-                    // The server needs a length, so an unknown size is resolved by
-                    // staging the content in the cache once and streaming from there.
-                    var length = resolver.openAssetFileDescriptor(uri, "r")?.use { it.length } ?: -1L
-                    if (length <= 0) {
-                        length = querySize(resolver, uri)
-                    }
-                    val staged = if (length <= 0) stage(resolver, uri) else null
-                    try {
-                        val size = staged?.length() ?: length
-                        active.upload(name, mime, size) {
-                            if (staged != null) staged.inputStream()
-                            else resolver.openInputStream(uri) ?: error("Cannot read file")
+            showNotice(
+                if (uris.size == 1) "Sending ${displayName(resolver, uris[0])}…"
+                else "Sending ${uris.size} files…"
+            )
+            var sent = 0
+            var failure: Throwable? = null
+            for (uri in uris) {
+                val name = displayName(resolver, uri)
+                val mime = resolver.getType(uri) ?: "application/octet-stream"
+                val result = withContext(Dispatchers.IO) {
+                    runCatching {
+                        // The server needs a length, so an unknown size is resolved by
+                        // staging the content in the cache once and streaming from there.
+                        var length = resolver.openAssetFileDescriptor(uri, "r")?.use { it.length } ?: -1L
+                        if (length <= 0) {
+                            length = querySize(resolver, uri)
                         }
-                    } finally {
-                        staged?.delete()
+                        val staged = if (length <= 0) stage(resolver, uri) else null
+                        try {
+                            val size = staged?.length() ?: length
+                            active.upload(name, mime, size) {
+                                if (staged != null) staged.inputStream()
+                                else resolver.openInputStream(uri) ?: error("Cannot read file")
+                            }
+                        } finally {
+                            staged?.delete()
+                        }
+                        name
                     }
-                    name
                 }
+                if (result.isFailure) {
+                    // A failed upload (lost connection, expired pairing) would
+                    // fail the same way for every remaining file, so stop here
+                    // instead of burning through the whole selection.
+                    failure = result.exceptionOrNull()
+                    break
+                }
+                sent++
+                if (uris.size > 1) showNotice("Sent $sent of ${uris.size}…")
             }
-            result.onSuccess { showNotice("Sent $it") }
-                .onFailure { handleFailure(it) }
+            val error = failure
+            when {
+                error == null -> showNotice(
+                    if (uris.size == 1) "Sent ${displayName(resolver, uris[0])}"
+                    else "Sent ${uris.size} files"
+                )
+                error is PairingExpiredException -> handleFailure(error)
+                sent == 0 -> handleFailure(error)
+                else -> showNotice("Sent $sent of ${uris.size}: ${error.message ?: "failed"}")
+            }
         }
     }
 
@@ -406,6 +442,20 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+
+    private fun displayName(resolver: android.content.ContentResolver, uri: android.net.Uri): String {
+        return try {
+            resolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)
+                ?.use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        val index = cursor.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
+                        if (index >= 0) cursor.getString(index) else null
+                    } else null
+                }
+        } catch (error: Exception) {
+            null
+        } ?: "file"
+    }
 
     private fun querySize(resolver: android.content.ContentResolver, uri: android.net.Uri): Long {
         return try {

@@ -67,7 +67,9 @@ Android 16 (API 36) only, written in Kotlin with Jetpack Compose.
 - **Send clipboard**: one tap copies the phone clipboard onto the computer
 - **Receive clipboard**: when the bar's paste icon is pressed, the next poll puts
   the computer's clipboard on the phone (with a short notice)
-- **Send file or photo**: pick any file; it lands in `~/Documents/omarchy-remote/`
+- **Send files or photos**: pick one or several at once; each lands in
+  `~/Documents/omarchy-remote/`, sent one after another with a "Sent n of m"
+  counter
 - **Receive files**: files queued on the computer with **Send to phone** are
   downloaded and saved to `Downloads/OmarchyRemote/` on the phone. A real
   Android notification reports **File received** (or **File not received** with

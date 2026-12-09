@@ -363,7 +363,7 @@ fun RemoteScreen(
                 Spacer(Modifier.width(14.dp))
                 GlassIconButton(
                     icon = "upload",
-                    contentDescription = "Send a file or photo to computer",
+                    contentDescription = "Send files or photos to computer",
                     onClick = onUpload,
                     size = 50.dp,
                     iconSize = 20.dp,

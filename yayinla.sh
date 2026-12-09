@@ -16,7 +16,8 @@ cd "$(dirname "$0")"
 
 [ -f "$APK" ] || { echo "HATA: $APK yok. Önce ./imzala.sh çalıştır." >&2; exit 1; }
 
-got=$("$HOME"/sdk/build-tools/*/apksigner verify --print-certs "$APK" 2>/dev/null \
+APKSIGNER=$(ls -d "$HOME"/sdk/build-tools/*/apksigner 2>/dev/null | sort -V | tail -1)
+got=$("$APKSIGNER" verify --print-certs "$APK" 2>/dev/null \
     | sed -n 's/.*certificate SHA-256 digest: //p' | head -1)
 if [ "$got" != "$EXPECTED" ]; then
     echo "HATA: APK beklenen anahtarla imzalı değil." >&2

@@ -6,7 +6,8 @@
 # APK'yı yayınlamaz (kurulu sürümün üzerine kurulamaz, kullanıcıyı kilitler).
 set -euo pipefail
 
-VERSION=1.0.2
+VERSION=$(sed -n 's/.*versionName = "\(.*\)".*/\1/p' app/build.gradle.kts | head -1)
+[ -n "$VERSION" ] || { echo "HATA: sürüm app/build.gradle.kts'ten okunamadı" >&2; exit 1; }
 TAG=v$VERSION
 APK=$HOME/Apps/org.omarchyremote-$VERSION.apk
 REPO=nixoslinuxb/omarchy-remote-android
@@ -36,7 +37,7 @@ else
     gh release create "$TAG" "$APK" \
         -R "$REPO" \
         --title "Omarchy Remote $VERSION (Android)" \
-        --notes-file RELEASE-1.0.2.md
+        --notes-file "${NOTES:-RELEASE-$VERSION.md}"
 fi
 
 gh release view "$TAG" -R "$REPO" --json url,assets \

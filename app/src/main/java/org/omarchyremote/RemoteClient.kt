@@ -3,6 +3,7 @@ package org.omarchyremote
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import okhttp3.Call
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.RequestBody
 import okio.source
@@ -125,6 +126,8 @@ data class RemoteSnapshot(
     val notifications: List<PhoneNotification> = emptyList(),
     val notificationsMuted: Boolean = false,
     val disconnected: Boolean = false,
+    /** The computer opened its mirror window and wants this screen. */
+    val mirrorRequested: Boolean = false,
 )
 
 /** Any failure that should send the user back to pairing. */
@@ -136,6 +139,16 @@ enum class Reachability { UP, DOWN, UNREACHABLE }
 class RemoteClient(private val pairing: Pairing) {
 
     private val client: OkHttpClient = buildClient(pairing.fingerprint)
+
+    /**
+     * The same pinned client, without read/write timeouts: the mirror holds two
+     * requests open for as long as the window is up.
+     */
+    val streamingClient: OkHttpClient = client.newBuilder()
+        .readTimeout(0, TimeUnit.MILLISECONDS)
+        .writeTimeout(0, TimeUnit.MILLISECONDS)
+        .callTimeout(0, TimeUnit.MILLISECONDS)
+        .build()
 
     private fun buildClient(expectedFingerprint: String): OkHttpClient {
         val trustManager = FingerprintTrustManager(expectedFingerprint)
@@ -219,6 +232,7 @@ class RemoteClient(private val pairing: Pairing) {
             notifications = notifications,
             notificationsMuted = root.optBoolean("notificationsMuted", false),
             disconnected = root.optBoolean("disconnected", false),
+            mirrorRequested = root.optJSONObject("mirror")?.optBoolean("requested", false) ?: false,
         )
     }
 
@@ -350,6 +364,71 @@ class RemoteClient(private val pairing: Pairing) {
 
     fun runCommand(command: String) {
         post("/api/terminal", JSONObject().put("command", command).toString())
+    }
+
+    /**
+     * Uploads the mirror stream as it is produced.
+     *
+     * The body length is unknown, so this is a chunked POST: each flush is a
+     * few frames on the wire. `register` hands the caller the Call so it can
+     * cancel a stuck transfer when the mirror stops.
+     */
+    fun streamMirror(register: (Call) -> Unit, write: (okio.BufferedSink) -> Unit) {
+        val body = object : RequestBody() {
+            override fun contentType() = "video/h264".toMediaType()
+            override fun contentLength() = -1L
+            override fun writeTo(sink: okio.BufferedSink) = write(sink)
+        }
+        val request = Request.Builder()
+            .url("${pairing.baseUrl}/api/mirror/video")
+            .header("X-Token", pairing.token)
+            .post(body)
+            .build()
+        val call = streamingClient.newCall(request)
+        register(call)
+        call.execute().use { response ->
+            when {
+                response.code == 401 -> throw PairingExpiredException("Pairing expired")
+                !response.isSuccessful -> throw IllegalStateException("HTTP ${response.code}")
+            }
+        }
+    }
+
+    /**
+     * Reads input events (one JSON object per line) until the connection ends.
+     *
+     * There is no timeout on this call: the computer sends nothing while the
+     * user is not touching the mirror window, and a timeout would tear the
+     * session down between two taps.
+     */
+    fun readMirrorInput(register: (Call) -> Unit, read: (okio.BufferedSource) -> Unit) {
+        val request = Request.Builder()
+            .url("${pairing.baseUrl}/api/mirror/input")
+            .header("X-Token", pairing.token)
+            .get()
+            .build()
+        val call = streamingClient.newCall(request)
+        register(call)
+        call.execute().use { response ->
+            when {
+                response.code == 401 -> throw PairingExpiredException("Pairing expired")
+                !response.isSuccessful -> throw IllegalStateException("HTTP ${response.code}")
+            }
+            read(response.body.source())
+        }
+    }
+
+    /** Tells the computer whether this phone can inject input for the mirror. */
+    fun reportMirrorControl(available: Boolean) {
+        runCatching {
+            post("/api/mirror", JSONObject().put("action", "control")
+                .put("available", available).toString())
+        }
+    }
+
+    /** Asks the computer to end the mirror session (window closed on that side). */
+    fun stopMirror() {
+        runCatching { post("/api/mirror", JSONObject().put("action", "stop").toString()) }
     }
 
     fun shortcuts(): List<Shortcut> {

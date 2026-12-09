@@ -1,0 +1,5 @@
+- Screen mirror with no PC-side setup: when the computer opens a mirror
+  window, the phone streams its own screen over the paired connection. Tap,
+  swipe and type from the computer with the included accessibility service
+  (view-only without it). No USB, adb or scrcpy.
+- Sending several files at once from the picker (first shipped in 1.0.2).

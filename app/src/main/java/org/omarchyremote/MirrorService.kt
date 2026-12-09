@@ -1,0 +1,473 @@
+package org.omarchyremote
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.graphics.Point
+import android.hardware.display.DisplayManager
+import android.hardware.display.VirtualDisplay
+import android.media.MediaCodec
+import android.media.MediaCodecInfo
+import android.media.MediaFormat
+import android.media.projection.MediaProjection
+import android.media.projection.MediaProjectionManager
+import android.os.Build
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.IBinder
+import android.view.WindowManager
+import kotlinx.coroutines.runBlocking
+import okhttp3.Call
+import okio.BufferedSink
+import okio.BufferedSource
+import org.json.JSONObject
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
+
+/**
+ * The phone half of the mirror window.
+ *
+ * Captures this screen with MediaProjection, encodes it to H.264 with a
+ * MediaCodec surface and streams the elementary stream to the paired computer
+ * over the existing pinned TLS connection. Input events come back on a second
+ * long-lived request and are typed by [MirrorInput].
+ *
+ * This replaces adb and scrcpy entirely: nothing here needs a cable, a debug
+ * bridge, or a second daemon. The only thing the user grants is the system's
+ * own screen-capture consent, once per session, and (for control) the
+ * accessibility service.
+ */
+class MirrorService : Service() {
+
+    companion object {
+        const val ACTION_START = "org.omarchyremote.MIRROR_START"
+        const val ACTION_STOP = "org.omarchyremote.MIRROR_STOP"
+        const val EXTRA_RESULT_CODE = "resultCode"
+        const val EXTRA_RESULT_DATA = "resultData"
+        private const val CHANNEL = "mirror"
+        private const val NOTIFICATION_ID = 42
+
+        @Volatile
+        var streaming: Boolean = false
+            private set
+
+        @Volatile
+        var lastError: String? = null
+            private set
+
+        fun start(context: Context, resultCode: Int, data: Intent) {
+            val intent = Intent(context, MirrorService::class.java).apply {
+                action = ACTION_START
+                putExtra(EXTRA_RESULT_CODE, resultCode)
+                putExtra(EXTRA_RESULT_DATA, data)
+            }
+            context.startForegroundService(intent)
+        }
+
+        fun stop(context: Context) {
+            context.startService(
+                Intent(context, MirrorService::class.java).apply { action = ACTION_STOP }
+            )
+        }
+    }
+
+    private var engine: MirrorEngine? = null
+    private var worker: HandlerThread? = null
+    private var handler: Handler? = null
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        worker = HandlerThread("mirror").also { it.start() }
+        handler = Handler(worker!!.looper)
+        createChannel()
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        when (intent?.action) {
+            ACTION_START -> {
+                val code = intent.getIntExtra(EXTRA_RESULT_CODE, 0)
+                @Suppress("DEPRECATION")
+                val data: Intent? = intent.getParcelableExtra(EXTRA_RESULT_DATA)
+                val pairing = PairingStore.load(this)
+                if (data == null || pairing == null) {
+                    lastError = "Mirroring needs a paired computer"
+                    stopSelf()
+                    return START_NOT_STICKY
+                }
+                startForegroundForMirror()
+                val projection = getSystemService(MediaProjectionManager::class.java)
+                    ?.getMediaProjection(code, data)
+                if (projection == null) {
+                    lastError = "Screen capture was not granted"
+                    stopSelf()
+                    return START_NOT_STICKY
+                }
+                stopEngine()
+                val created = MirrorEngine(this, projection, pairing) { reason ->
+                    lastError = reason
+                    stopSelf()
+                }
+                engine = created
+                created.start()
+                streaming = true
+                lastError = null
+            }
+            ACTION_STOP -> {
+                stopEngine()
+                stopSelf()
+            }
+        }
+        // The stream is the service; there is nothing to restart on its own.
+        return START_NOT_STICKY
+    }
+
+    override fun onDestroy() {
+        stopEngine()
+        streaming = false
+        handler?.post { worker?.quitSafely() }
+        worker = null
+        super.onDestroy()
+    }
+
+    private fun stopEngine() {
+        val wasStreaming = engine != null
+        engine?.stop()
+        engine = null
+        streaming = false
+        if (wasStreaming) {
+            // Stopped from the phone (notification action or "Stop sharing"):
+            // close the window on the computer too, which would otherwise sit
+            // there showing the last frame.
+            val pairing = PairingStore.load(this) ?: return
+            Thread {
+                val client = RemoteClient(pairing)
+                try {
+                    runCatching { client.stopMirror() }
+                } finally {
+                    client.close()
+                }
+            }.start()
+        }
+    }
+
+    private fun createChannel() {
+        val manager = getSystemService(NotificationManager::class.java)
+        val channel = NotificationChannel(
+            CHANNEL,
+            getString(R.string.mirror_channel),
+            NotificationManager.IMPORTANCE_LOW,
+        ).apply {
+            description = getString(R.string.mirror_channel_description)
+            setShowBadge(false)
+        }
+        manager.createNotificationChannel(channel)
+    }
+
+    private fun startForegroundForMirror() {
+        val open = PendingIntent.getActivity(
+            this,
+            0,
+            Intent(this, MainActivity::class.java),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val stop = PendingIntent.getService(
+            this,
+            1,
+            Intent(this, MirrorService::class.java).apply { action = ACTION_STOP },
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val notification: Notification = Notification.Builder(this, CHANNEL)
+            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setContentTitle(getString(R.string.mirror_running))
+            .setContentText(getString(R.string.mirror_running_detail))
+            .setContentIntent(open)
+            .setOngoing(true)
+            .addAction(
+                Notification.Action.Builder(null, getString(R.string.mirror_stop), stop).build()
+            )
+            .build()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            startForeground(
+                NOTIFICATION_ID,
+                notification,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION,
+            )
+        } else {
+            startForeground(NOTIFICATION_ID, notification)
+        }
+    }
+}
+
+/** Capture, encode, send. One instance per granted projection. */
+private class MirrorEngine(
+    private val context: Context,
+    private val projection: MediaProjection,
+    private val pairing: Pairing,
+    private val onFatal: (String) -> Unit,
+) {
+    private companion object {
+        const val MIME = MediaFormat.MIMETYPE_VIDEO_AVC
+        const val BIT_RATE = 12_000_000
+        const val FRAME_RATE = 30
+        const val I_FRAME_SECONDS = 1
+    }
+
+    private val client = RemoteClient(pairing)
+    private val queue = LinkedBlockingQueue<ByteArray>(240)
+    private val inputThread = HandlerThread("mirror-input").also { it.start() }
+
+    @Volatile
+    private var stopped = false
+
+    private var codec: MediaCodec? = null
+    private var display: VirtualDisplay? = null
+    private var size: Point = Point(0, 0)
+    private var uploadCall: Call? = null
+    private var inputCall: Call? = null
+    private var displayListener: DisplayManager.DisplayListener? = null
+    private var projectionCallback: MediaProjection.Callback? = null
+
+    private val codecThread = Thread({ drainLoop() }, "mirror-codec")
+    private val uploadThread = Thread({ uploadLoop() }, "mirror-upload")
+    private val readerThread = Thread({ inputLoop() }, "mirror-reader")
+
+    fun start() {
+        projectionCallback = object : MediaProjection.Callback() {
+            override fun onStop() {
+                // The user pressed "Stop sharing" or the system revoked it.
+                stop()
+            }
+        }
+        projection.registerCallback(projectionCallback!!, Handler(inputThread.looper))
+
+        size = screenSize()
+        startEncoder(size)
+        codecThread.start()
+        uploadThread.start()
+        readerThread.start()
+        watchRotation()
+    }
+
+    fun stop() {
+        if (stopped) return
+        stopped = true
+        displayListener?.let {
+            runCatching {
+                context.getSystemService(DisplayManager::class.java)?.unregisterDisplayListener(it)
+            }
+        }
+        displayListener = null
+        // Removing the callback without stopping the projection leaks the
+        // capture session on some builds; stop it first, then forget it.
+        runCatching { projection.stop() }
+        projectionCallback?.let { runCatching { projection.unregisterCallback(it) } }
+        projectionCallback = null
+        stopEncoder()
+        uploadCall?.cancel()
+        inputCall?.cancel()
+        queue.clear()
+        runCatching { inputThread.quitSafely() }
+        runCatching { client.close() }
+        codecThread.interrupt()
+        uploadThread.interrupt()
+        readerThread.interrupt()
+    }
+
+    private fun screenSize(): Point {
+        val manager = context.getSystemService(WindowManager::class.java)
+        val bounds = manager?.currentWindowMetrics?.bounds
+        return if (bounds == null) {
+            val metrics = context.resources.displayMetrics
+            Point(metrics.widthPixels, metrics.heightPixels)
+        } else {
+            Point(bounds.width(), bounds.height())
+        }
+    }
+
+    private fun startEncoder(target: Point) {
+        val format = MediaFormat.createVideoFormat(MIME, target.x, target.y).apply {
+            setInteger(
+                MediaFormat.KEY_COLOR_FORMAT,
+                MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface,
+            )
+            setInteger(MediaFormat.KEY_BIT_RATE, BIT_RATE)
+            setInteger(MediaFormat.KEY_FRAME_RATE, FRAME_RATE)
+            setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, I_FRAME_SECONDS)
+            setInteger(
+                MediaFormat.KEY_BITRATE_MODE,
+                MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_VBR,
+            )
+            // A still screen must not stall the decoder waiting for a frame.
+            setLong(MediaFormat.KEY_REPEAT_PREVIOUS_FRAME_AFTER, 200_000)
+            // Repeat SPS/PPS in front of every keyframe so a decoder that joins
+            // late, or one that lost a packet, can resynchronise on its own.
+            setInteger(MediaFormat.KEY_PREPEND_HEADER_TO_SYNC_FRAMES, 1)
+        }
+        val created = MediaCodec.createEncoderByType(MIME)
+        created.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+        val surface = created.createInputSurface()
+        created.start()
+
+        val density = context.resources.displayMetrics.densityDpi
+        display = projection.createVirtualDisplay(
+            "omarchy-mirror",
+            target.x,
+            target.y,
+            density,
+            DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
+            surface,
+            null,
+            Handler(inputThread.looper),
+        )
+        codec = created
+    }
+
+    private fun stopEncoder() {
+        display?.release()
+        display = null
+        codec?.let {
+            runCatching { it.stop() }
+            runCatching { it.release() }
+        }
+        codec = null
+    }
+
+    /** Rotation changes the capture size; the encoder has to be rebuilt. */
+    private fun watchRotation() {
+        val manager = context.getSystemService(DisplayManager::class.java) ?: return
+        val listener = object : DisplayManager.DisplayListener {
+            override fun onDisplayAdded(displayId: Int) = Unit
+            override fun onDisplayRemoved(displayId: Int) = Unit
+            override fun onDisplayChanged(displayId: Int) {
+                if (stopped) return
+                val current = screenSize()
+                if (current == size) return
+                size = current
+                synchronized(this@MirrorEngine) {
+                    // Everything queued is for the old geometry; a decoder that
+                    // got half of it would desynchronise.
+                    queue.clear()
+                    stopEncoder()
+                    runCatching { startEncoder(current) }
+                    // A new stream carries the new size in its header line.
+                    runCatching { uploadCall?.cancel() }
+                }
+            }
+        }
+        displayListener = listener
+        manager.registerDisplayListener(listener, Handler(inputThread.looper))
+    }
+
+    private fun drainLoop() {
+        val info = MediaCodec.BufferInfo()
+        while (!stopped) {
+            val active = codec
+            if (active == null) {
+                // The encoder is being rebuilt for a rotation; do not spin.
+                Thread.sleep(20)
+                continue
+            }
+            val index = try {
+                active.dequeueOutputBuffer(info, 10_000)
+            } catch (error: IllegalStateException) {
+                // The codec was rebuilt under us; the new one will pick up.
+                continue
+            }
+            if (index < 0) continue
+            try {
+                if (info.size > 0) {
+                    val buffer = active.getOutputBuffer(index) ?: continue
+                    buffer.position(info.offset)
+                    buffer.limit(info.offset + info.size)
+                    val chunk = ByteArray(info.size)
+                    buffer.get(chunk)
+                    // One queue slot per output buffer, so a burst cannot grow
+                    // without bound while the socket is briefly busy.
+                    queue.offer(chunk)
+                }
+            } finally {
+                runCatching { active.releaseOutputBuffer(index, false) }
+            }
+        }
+    }
+
+    private fun uploadLoop() {
+        while (!stopped) {
+            val result = runCatching {
+                client.streamMirror(
+                    register = { uploadCall = it },
+                ) { sink -> pump(sink) }
+            }
+            if (result.isFailure && !stopped) {
+                // A dropped Wi-Fi link must not end the session: pause, then
+                // reconnect and keep capturing.
+                Thread.sleep(1_500)
+            }
+        }
+    }
+
+    /** Writes queued H.264 buffers until the link or the capture ends. */
+    private fun pump(sink: BufferedSink) {
+        // One JSON line up front: the viewer needs the frame size before the
+        // first NAL, and a rotation starts a brand-new stream with a new size.
+        val current = size
+        sink.writeUtf8("{\"w\":${current.x},\"h\":${current.y},\"fps\":$FRAME_RATE}\n")
+        sink.flush()
+        while (!stopped) {
+            val chunk = queue.poll(500, TimeUnit.MILLISECONDS) ?: continue
+            sink.write(chunk)
+            // Flush per access unit: a frame that sits in the buffer is a frame
+            // the mirror window has not shown yet.
+            sink.flush()
+        }
+    }
+
+    private fun inputLoop() {
+        while (!stopped) {
+            val result = runCatching {
+                client.readMirrorInput(
+                    register = { inputCall = it },
+                ) { source -> consumeInput(source) }
+            }
+            if (result.isFailure && !stopped) {
+                Thread.sleep(1_000)
+            }
+        }
+    }
+
+    private fun consumeInput(source: BufferedSource) {
+        while (!stopped) {
+            val line = source.readUtf8Line() ?: break
+            if (line.isBlank()) continue
+            val event = runCatching { JSONObject(line) }.getOrNull() ?: continue
+            val injector = MirrorInput.instance ?: continue
+            when (event.optString("t")) {
+                "tap" -> injector.tap(
+                    event.optDouble("x", .5).toFloat(),
+                    event.optDouble("y", .5).toFloat(),
+                )
+                "drag" -> injector.drag(
+                    event.optDouble("x0", .5).toFloat(),
+                    event.optDouble("y0", .5).toFloat(),
+                    event.optDouble("x1", .5).toFloat(),
+                    event.optDouble("y1", .5).toFloat(),
+                    event.optLong("ms", 120),
+                )
+                "scroll" -> injector.scroll(
+                    event.optDouble("x", .5).toFloat(),
+                    event.optDouble("y", .5).toFloat(),
+                    event.optDouble("dy", 0.2).toFloat(),
+                )
+                "text" -> injector.text(event.optString("v"))
+                "key" -> injector.key(event.optString("v"))
+            }
+        }
+    }
+}

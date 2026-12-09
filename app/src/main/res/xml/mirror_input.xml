@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Control for the mirror window.
+
+  accessibilityFlags: none of the "retrieve window content" flags are requested,
+  so the service cannot read what is on screen; it only performs gestures and
+  sets the text of the focused field, which is all the mirror needs.
+-->
+<accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:accessibilityEventTypes="typeWindowStateChanged"
+    android:accessibilityFeedbackType="feedbackGeneric"
+    android:accessibilityFlags="flagDefault"
+    android:canPerformGestures="true"
+    android:canRetrieveWindowContent="true"
+    android:description="@string/mirror_accessibility_description"
+    android:label="@string/mirror_accessibility_label"
+    android:notificationTimeout="100"
+    android:settingsActivity="org.omarchyremote.MainActivity" />

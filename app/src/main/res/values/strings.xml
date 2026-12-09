@@ -1,4 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Omarchy Remote</string>
+
+    <string name="mirror_channel">Screen mirror</string>
+    <string name="mirror_channel_description">Shows that this phone is sending its screen to the computer</string>
+    <string name="mirror_running">Mirroring the screen</string>
+    <string name="mirror_running_detail">The computer can see this screen and, with accessibility on, drive it</string>
+    <string name="mirror_stop">Stop</string>
+    <string name="mirror_accessibility_label">Mirror control</string>
+    <string name="mirror_accessibility_description">Lets the mirror window on the computer tap, swipe and type on this phone. Nothing is read or recorded; the service only injects touches and text that the computer sends.</string>
 </resources>

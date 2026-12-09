@@ -186,6 +186,36 @@ private fun App(
         }
     }
 
+    // The computer opened its mirror window; ask for the system's one-time
+    // screen-capture consent and start streaming. The launcher cannot be
+    // re-armed while a dialog is up, so a flag keeps a 1 s poll from stacking
+    // consent prompts.
+    var consentPending by remember { mutableStateOf(false) }
+    val projectionConsent = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        consentPending = false
+        val data = result.data
+        if (result.resultCode == android.app.Activity.RESULT_OK && data != null) {
+            MirrorService.start(context, result.resultCode, data)
+        } else {
+            // Declining is a real answer: tell the computer to drop the window
+            // instead of asking again on the next poll.
+            viewModel.declineMirror()
+        }
+    }
+
+    LaunchedEffect(state.mirrorRequested, state.mirrorActive) {
+        if (state.mirrorRequested && !state.mirrorActive && !consentPending) {
+            val manager = context.getSystemService(
+                android.media.projection.MediaProjectionManager::class.java
+            ) ?: return@LaunchedEffect
+            consentPending = true
+            runCatching { projectionConsent.launch(manager.createScreenCaptureIntent()) }
+                .onFailure { consentPending = false }
+        }
+    }
+
     LaunchedEffect(state.pairingExpired) {
         if (state.pairingExpired) {
             PairingStore.clear(context)
@@ -302,6 +332,14 @@ private fun App(
         },
         onUpload = { filePicker.launch(arrayOf("*/*")) },
         onOpenMouse = { showMouse = true },
+        onEnableMirrorControl = {
+            runCatching {
+                context.startActivity(
+                    Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                )
+            }
+        },
         onSelectPlayer = { viewModel.selectPlayer(it) },
         onReply = { key, text -> NotificationBridge.get()?.reply(key, text) },
         onMarkRead = { key -> NotificationBridge.get()?.markRead(key) },

@@ -67,6 +67,7 @@ fun RemoteScreen(
     onPaste: () -> Unit,
     onUpload: () -> Unit,
     onOpenMouse: () -> Unit,
+    onEnableMirrorControl: () -> Unit,
     onSelectPlayer: (String) -> Unit,
     onReply: (String, String) -> Unit,
     onMarkRead: (String) -> Unit,
@@ -117,6 +118,39 @@ fun RemoteScreen(
                     size = 40.dp,
                     iconSize = 17.dp,
                 )
+            }
+
+            // --- Mirror control banner ----------------------------------------
+            if (state.mirrorRequested && state.mirrorControlOff) {
+                Spacer(Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .glassPanel(RoundedCornerShape(18.dp))
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            "Mirror is showing your screen",
+                            color = OmarchyForeground,
+                            fontSize = 13.sp,
+                        )
+                        Text(
+                            "Enable control in Settings to tap and type from the computer",
+                            color = OmarchyMuted,
+                            fontSize = 11.sp,
+                        )
+                    }
+                    Spacer(Modifier.width(10.dp))
+                    GlassIconButton(
+                        icon = "keyboard",
+                        contentDescription = "Open accessibility settings",
+                        onClick = onEnableMirrorControl,
+                        size = 40.dp,
+                        iconSize = 17.dp,
+                    )
+                }
             }
 
             // --- Player picker ------------------------------------------------

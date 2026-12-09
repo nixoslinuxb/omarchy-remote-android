@@ -46,6 +46,12 @@ data class RemoteUiState(
     val notificationsMuted: Boolean = false,
     val disconnected: Boolean = false,
     val connectionLost: Boolean = false,
+    /** The computer opened its mirror window and is waiting for this screen. */
+    val mirrorRequested: Boolean = false,
+    /** This phone is capturing and streaming right now. */
+    val mirrorActive: Boolean = false,
+    /** Control needs the accessibility service, which is off. */
+    val mirrorControlOff: Boolean = false,
 )
 
 class RemoteViewModel(application: Application) : AndroidViewModel(application) {
@@ -78,6 +84,7 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
     )
     private var artworkKey: String? = null
     private var lastClipboardId: Long = 0
+    private var mirrorControlReported: Boolean? = null
     private var consecutiveFailures = 0
     private var refusedFailures = 0
     private val commandsInFlight = AtomicInteger(0)
@@ -213,9 +220,18 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
                     notifications = if (snapshot.notificationsMuted) emptyList() else snapshot.notifications,
                     notificationsMuted = snapshot.notificationsMuted,
                     disconnected = snapshot.disconnected,
+                    mirrorRequested = snapshot.mirrorRequested,
+                    mirrorActive = MirrorService.streaming,
+                    mirrorControlOff = snapshot.mirrorRequested && !MirrorInput.available(),
                 )
             }
+            // Closing the window on the computer must stop the capture here too,
+            // instead of leaving the phone encoding into a socket nobody reads.
+            if (!snapshot.mirrorRequested && MirrorService.streaming) {
+                MirrorService.stop(getApplication())
+            }
             loadArtwork(snapshot.player)
+            reportMirrorControl(active)
             syncClipboard(active)
             syncOutbox(active)
             applyNotifyActions(active)
@@ -276,6 +292,23 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
 
     fun volume(action: String, value: Int? = null) = command {
         it.volume(action, value)
+    }
+
+    /**
+     * The computer only knows whether input can be injected if the phone says
+     * so. One request when the answer changes is enough.
+     */
+    private suspend fun reportMirrorControl(active: RemoteClient) {
+        val available = MirrorInput.available()
+        if (available == mirrorControlReported) return
+        mirrorControlReported = available
+        withContext(Dispatchers.IO) { runCatching { active.reportMirrorControl(available) } }
+    }
+
+    /** The user declined screen capture: close the mirror window on the computer. */
+    fun declineMirror() {
+        val active = client ?: return
+        viewModelScope.launch { withContext(Dispatchers.IO) { runCatching { active.stopMirror() } } }
     }
 
     fun sendClipboard(text: String) {

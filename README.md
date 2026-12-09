@@ -47,6 +47,12 @@ trackpad with the phone keyboard open.
 - Volume slider; tap the volume icons to step, **long-press either one to mute**
 - **Player picker**: when several players or browser tabs publish media, choose
   which one the remote drives
+- **Screen mirror**: when the computer's mirror window opens, the phone asks for
+  the system's screen-capture consent once and streams its own screen over the
+  paired connection; the computer shows it and can tap, swipe and type on it.
+  No USB cable, adb or scrcpy is involved. Control needs the included
+  accessibility service, which the app offers to enable; without it the mirror
+  is view-only. Stopping from the phone's notification closes the window.
 - **Messaging notifications**: forwarded from the phone, with a reply action and
   a mark-as-read action. The forwarded card carries `canReply`/`canRead`, so the
   computer only offers the actions the notification actually supports (a
@@ -78,8 +84,7 @@ trackpad with the phone keyboard open.
 - **Send clipboard**: one tap copies the phone clipboard onto the computer
 - **Receive clipboard**: when the bar's paste icon is pressed, the next poll puts
   the computer's clipboard on the phone (with a short notice)
-- **Send files or photos**: pick one or several at once; each lands in
-  `~/Documents/omarchy-remote/`, sent one after another with a "Sent n of m"
+- **Send files or photos**: pick one or several at once; each lands in  `~/Documents/omarchy-remote/`, sent one after another with a "Sent n of m"
   counter
 - **Receive files**: files queued on the computer with **Send to phone** are
   downloaded and saved to `Downloads/OmarchyRemote/` on the phone. A real

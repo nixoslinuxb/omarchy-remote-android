@@ -461,9 +461,16 @@ private class MirrorEngine(
                     buffer.limit(info.offset + info.size)
                     val chunk = ByteArray(info.size)
                     buffer.get(chunk)
-                    // One queue slot per output buffer, so a burst cannot grow
-                    // without bound while the socket is briefly busy.
-                    queue.offer(chunk)
+                    // Blocking put, never offer: dropping an encoded frame is
+                    // not a dropped picture, it is a broken reference chain.
+                    // H.265 frames predict from earlier ones, so a single loss
+                    // makes every later frame undecodable and the mirror freezes
+                    // on the last good image. Waiting here slows the encoder
+                    // (the hardware encoder simply reuses its buffers) and the
+                    // stream stays valid.
+                    while (!stopped) {
+                        if (queue.offer(chunk, 200, TimeUnit.MILLISECONDS)) break
+                    }
                 }
             } finally {
                 runCatching { active.releaseOutputBuffer(index, false) }
@@ -497,11 +504,20 @@ private class MirrorEngine(
             "{\"w\":${current.x},\"h\":${current.y},\"fps\":$FRAME_RATE,\"codec\":\"$kind\"}\n"
         )
         sink.flush()
+        // Coalesce what is ready and flush in larger pieces. One flush per
+        // access unit meant a TLS record and a syscall for every small NAL, and
+        // the upload then fell behind the encoder, which is how frames started
+        // being dropped in the first place. A ~50 ms window keeps latency low
+        // while letting several buffers share one record.
         while (!stopped) {
-            val chunk = queue.poll(500, TimeUnit.MILLISECONDS) ?: continue
+            val chunk = queue.poll(50, TimeUnit.MILLISECONDS) ?: continue
             sink.write(chunk)
-            // Flush per access unit: a frame that sits in the buffer is a frame
-            // the mirror window has not shown yet.
+            var budget = 64 * 1024 - chunk.size
+            while (budget > 0) {
+                val next = queue.poll() ?: break
+                sink.write(next)
+                budget -= next.size
+            }
             sink.flush()
         }
     }

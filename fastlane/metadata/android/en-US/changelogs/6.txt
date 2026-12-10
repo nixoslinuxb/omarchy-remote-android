@@ -1,0 +1,5 @@
+- Mirroring no longer freezes on the first picture. Encoded frames were being
+  dropped when the upload fell behind, which in H.265 breaks every later frame;
+  the encoder now waits instead, and uploads are batched to keep up.
+- Mirror control is reported properly, so the phone says when the accessibility
+  service is off instead of ignoring clicks.

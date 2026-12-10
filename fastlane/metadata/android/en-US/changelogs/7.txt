@@ -1,0 +1,4 @@
+- Mirroring stays live instead of freezing on the first picture. The window's
+  decoder was discarding the opening packets; it no longer does.
+- Frames are never dropped on the way out either, which in H.265 would break
+  every later frame.

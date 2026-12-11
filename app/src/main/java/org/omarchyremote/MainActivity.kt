@@ -205,15 +205,41 @@ private fun App(
         }
     }
 
-    LaunchedEffect(state.mirrorRequested, state.mirrorActive) {
-        if (state.mirrorRequested && !state.mirrorActive && !consentPending) {
-            val manager = context.getSystemService(
-                android.media.projection.MediaProjectionManager::class.java
-            ) ?: return@LaunchedEffect
-            consentPending = true
-            runCatching { projectionConsent.launch(manager.createScreenCaptureIntent()) }
-                .onFailure { consentPending = false }
+    // Camera mirroring needs no projection consent, only the camera permission.
+    var cameraPending by remember { mutableStateOf(false) }
+    val cameraPermission = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        cameraPending = false
+        if (granted) {
+            MirrorService.startCamera(context)
+        } else {
+            viewModel.declineMirror()
         }
+    }
+
+    LaunchedEffect(state.mirrorRequested, state.mirrorActive, state.mirrorSource) {
+        if (!state.mirrorRequested || state.mirrorActive) return@LaunchedEffect
+        if (state.mirrorSource == "camera") {
+            if (cameraPending) return@LaunchedEffect
+            val granted = ContextCompat.checkSelfPermission(
+                context, Manifest.permission.CAMERA
+            ) == PackageManager.PERMISSION_GRANTED
+            if (granted) {
+                MirrorService.startCamera(context)
+            } else {
+                cameraPending = true
+                cameraPermission.launch(Manifest.permission.CAMERA)
+            }
+            return@LaunchedEffect
+        }
+        if (consentPending) return@LaunchedEffect
+        val manager = context.getSystemService(
+            android.media.projection.MediaProjectionManager::class.java
+        ) ?: return@LaunchedEffect
+        consentPending = true
+        runCatching { projectionConsent.launch(manager.createScreenCaptureIntent()) }
+            .onFailure { consentPending = false }
     }
 
     LaunchedEffect(state.pairingExpired) {

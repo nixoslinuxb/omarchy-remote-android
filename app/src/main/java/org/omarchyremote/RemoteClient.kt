@@ -128,6 +128,7 @@ data class RemoteSnapshot(
     val disconnected: Boolean = false,
     /** The computer opened its mirror window and wants this screen. */
     val mirrorRequested: Boolean = false,
+    val mirrorSource: String = "screen",
 )
 
 /** Any failure that should send the user back to pairing. */
@@ -233,6 +234,7 @@ class RemoteClient(private val pairing: Pairing) {
             notificationsMuted = root.optBoolean("notificationsMuted", false),
             disconnected = root.optBoolean("disconnected", false),
             mirrorRequested = root.optJSONObject("mirror")?.optBoolean("requested", false) ?: false,
+            mirrorSource = root.optJSONObject("mirror")?.optString("source", "screen") ?: "screen",
         )
     }
 
@@ -401,8 +403,29 @@ class RemoteClient(private val pairing: Pairing) {
      * user is not touching the mirror window, and a timeout would tear the
      * session down between two taps.
      */
-    fun readMirrorInput(register: (Call) -> Unit, read: (okio.BufferedSource) -> Unit) {
+    /** Streams AAC frames to the service, next to the video. */
+    fun streamMirrorAudio(register: (Call) -> Unit, write: (okio.BufferedSink) -> Unit) {
+        val body = object : RequestBody() {
+            override fun contentType() = "audio/aac".toMediaType()
+            override fun contentLength() = -1L
+            override fun writeTo(sink: okio.BufferedSink) = write(sink)
+        }
         val request = Request.Builder()
+            .url("${pairing.baseUrl}/api/mirror/audio")
+            .header("X-Token", pairing.token)
+            .post(body)
+            .build()
+        val call = streamingClient.newCall(request)
+        register(call)
+        call.execute().use { response ->
+            when {
+                response.code == 401 -> throw PairingExpiredException("Pairing expired")
+                !response.isSuccessful -> throw IllegalStateException("HTTP ${response.code}")
+            }
+        }
+    }
+
+    fun readMirrorInput(register: (Call) -> Unit, read: (okio.BufferedSource) -> Unit) {        val request = Request.Builder()
             .url("${pairing.baseUrl}/api/mirror/input")
             .header("X-Token", pairing.token)
             .get()

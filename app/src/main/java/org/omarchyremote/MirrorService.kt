@@ -53,6 +53,7 @@ class MirrorService : Service() {
         const val ACTION_STOP = "org.omarchyremote.MIRROR_STOP"
         const val EXTRA_RESULT_CODE = "resultCode"
         const val EXTRA_RESULT_DATA = "resultData"
+        const val EXTRA_SOURCE = "source"
         private const val CHANNEL = "mirror"
         private const val NOTIFICATION_ID = 42
         private const val NOTIFICATION_CONTROL = 43
@@ -70,6 +71,16 @@ class MirrorService : Service() {
                 action = ACTION_START
                 putExtra(EXTRA_RESULT_CODE, resultCode)
                 putExtra(EXTRA_RESULT_DATA, data)
+                putExtra(EXTRA_SOURCE, "screen")
+            }
+            context.startForegroundService(intent)
+        }
+
+        /** Camera mirror: no screen-capture consent and no projection. */
+        fun startCamera(context: Context) {
+            val intent = Intent(context, MirrorService::class.java).apply {
+                action = ACTION_START
+                putExtra(EXTRA_SOURCE, "camera")
             }
             context.startForegroundService(intent)
         }
@@ -82,6 +93,7 @@ class MirrorService : Service() {
     }
 
     private var engine: MirrorEngine? = null
+    private var camera: MirrorCamera? = null
     private var worker: HandlerThread? = null
     private var handler: Handler? = null
 
@@ -97,12 +109,37 @@ class MirrorService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_START -> {
+                val source = intent.getStringExtra(EXTRA_SOURCE) ?: "screen"
                 val code = intent.getIntExtra(EXTRA_RESULT_CODE, 0)
                 @Suppress("DEPRECATION")
                 val data: Intent? = intent.getParcelableExtra(EXTRA_RESULT_DATA)
                 val pairing = PairingStore.load(this)
-                if (data == null || pairing == null) {
+                if (pairing == null) {
                     lastError = "Mirroring needs a paired computer"
+                    stopSelf()
+                    return START_NOT_STICKY
+                }
+                if (source == "camera") {
+                    startForegroundForMirror(camera = true)
+                    stopEngine()
+                    val active = MirrorCamera(this, RemoteClient(pairing)) { reason ->
+                        lastError = reason
+                        stopSelf()
+                    }
+                    camera = active
+                    if (!active.start()) {
+                        lastError = "Camera unavailable"
+                        stopEngine()
+                        stopSelf()
+                        return START_NOT_STICKY
+                    }
+                    streaming = true
+                    lastError = null
+                    Log.i(TAG, "camera mirror started for ${pairing.host}")
+                    return START_NOT_STICKY
+                }
+                if (data == null) {
+                    lastError = "Screen capture was not granted"
                     stopSelf()
                     return START_NOT_STICKY
                 }
@@ -199,7 +236,7 @@ class MirrorService : Service() {
         manager.createNotificationChannel(channel)
     }
 
-    private fun startForegroundForMirror() {
+    private fun startForegroundForMirror(camera: Boolean = false) {
         val open = PendingIntent.getActivity(
             this,
             0,
@@ -223,11 +260,9 @@ class MirrorService : Service() {
             )
             .build()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            startForeground(
-                NOTIFICATION_ID,
-                notification,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION,
-            )
+            val type = if (camera) ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA
+            else ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+            startForeground(NOTIFICATION_ID, notification, type)
         } else {
             startForeground(NOTIFICATION_ID, notification)
         }
@@ -270,6 +305,8 @@ private class MirrorEngine(
     private var displayListener: DisplayManager.DisplayListener? = null
     private var projectionCallback: MediaProjection.Callback? = null
 
+    private var audio: MirrorAudio? = null
+
     private val codecThread = Thread({ drainLoop() }, "mirror-codec")
     private val uploadThread = Thread({ uploadLoop() }, "mirror-upload")
     private val readerThread = Thread({ inputLoop() }, "mirror-reader")
@@ -285,6 +322,16 @@ private class MirrorEngine(
 
         size = screenSize()
         startEncoder(size)
+        // Best effort: a device or an app that forbids playback capture simply
+        // leaves the mirror silent.
+        val captured = MirrorAudio(projection, client) { reason ->
+            Log.w(TAG, "audio unavailable: $reason")
+        }
+        if (captured.start()) {
+            audio = captured
+        } else {
+            captured.stop()
+        }
         codecThread.start()
         uploadThread.start()
         readerThread.start()
@@ -305,6 +352,8 @@ private class MirrorEngine(
         runCatching { projection.stop() }
         projectionCallback?.let { runCatching { projection.unregisterCallback(it) } }
         projectionCallback = null
+        audio?.stop()
+        audio = null
         stopEncoder()
         uploadCall?.cancel()
         inputCall?.cancel()

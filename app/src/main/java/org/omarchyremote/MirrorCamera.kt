@@ -80,8 +80,8 @@ class MirrorCamera(
     private var mime: String = MediaFormat.MIMETYPE_VIDEO_HEVC
     private var uploadCall: okhttp3.Call? = null
 
-    private val codecThread = Thread({ drainLoop() }, "mirror-camera-codec")
-    private val uploadThread = Thread({ uploadLoop() }, "mirror-camera-upload")
+    private val codecThread = mirrorThread("mirror-camera-codec") { drainLoop() }
+    private val uploadThread = mirrorThread("mirror-camera-upload") { uploadLoop() }
 
     fun start(): Boolean {
         if (running) return true

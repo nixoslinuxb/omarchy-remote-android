@@ -58,9 +58,9 @@ class MirrorAudio(
     private var aacRateIndex = 3
     private var aacChannels = CHANNELS
 
-    private val captureThread = Thread({ captureLoop() }, "mirror-audio-capture")
-    private val encodeThread = Thread({ encodeLoop() }, "mirror-audio-encode")
-    private val uploadThread = Thread({ uploadLoop() }, "mirror-audio-upload")
+    private val captureThread = mirrorThread("mirror-audio-capture") { captureLoop() }
+    private val encodeThread = mirrorThread("mirror-audio-encode") { encodeLoop() }
+    private val uploadThread = mirrorThread("mirror-audio-upload") { uploadLoop() }
 
     fun start(): Boolean {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return false

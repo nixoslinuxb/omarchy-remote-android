@@ -174,8 +174,15 @@ class MirrorService : Service() {
                     // way back asks for consent again instead of showing black.
                     stopEngine(notifyComputer = false)
                     val active = MirrorCamera(this, RemoteClient(pairing), fps, bitrate) { reason ->
+                        // A camera that dies after a successful start must not
+                        // look like "the app crashed": log it, keep the service
+                        // alive so the user can switch back to the screen.
+                        Log.w(TAG, "camera stopped: $reason")
                         lastError = reason
-                        stopSelf()
+                        if (!streaming) {
+                            notifyProblem("Camera: $reason")
+                            stopSelf()
+                        }
                     }
                     camera = active
                     if (!active.start()) {
@@ -432,9 +439,9 @@ private class MirrorEngine(
 
     private var audio: MirrorAudio? = null
 
-    private val codecThread = Thread({ drainLoop() }, "mirror-codec")
-    private val uploadThread = Thread({ uploadLoop() }, "mirror-upload")
-    private val readerThread = Thread({ inputLoop() }, "mirror-reader")
+    private val codecThread = mirrorThread("mirror-codec") { drainLoop() }
+    private val uploadThread = mirrorThread("mirror-upload") { uploadLoop() }
+    private val readerThread = mirrorThread("mirror-reader") { inputLoop() }
 
     @Volatile
     private var alive = false

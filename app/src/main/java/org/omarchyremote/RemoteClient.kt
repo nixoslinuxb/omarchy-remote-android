@@ -129,6 +129,8 @@ data class RemoteSnapshot(
     /** The computer opened its mirror window and wants this screen. */
     val mirrorRequested: Boolean = false,
     val mirrorSource: String = "screen",
+    val mirrorFps: Int = 0,
+    val mirrorBitrate: Int = 0,
 )
 
 /** Any failure that should send the user back to pairing. */
@@ -235,6 +237,8 @@ class RemoteClient(private val pairing: Pairing) {
             disconnected = root.optBoolean("disconnected", false),
             mirrorRequested = root.optJSONObject("mirror")?.optBoolean("requested", false) ?: false,
             mirrorSource = root.optJSONObject("mirror")?.optString("source", "screen") ?: "screen",
+            mirrorFps = root.optJSONObject("mirror")?.optInt("fps", 0) ?: 0,
+            mirrorBitrate = root.optJSONObject("mirror")?.optInt("bitrate", 0) ?: 0,
         )
     }
 

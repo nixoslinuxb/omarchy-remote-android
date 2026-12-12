@@ -54,6 +54,13 @@ class MirrorService : Service() {
         const val EXTRA_RESULT_CODE = "resultCode"
         const val EXTRA_RESULT_DATA = "resultData"
         const val EXTRA_SOURCE = "source"
+        const val EXTRA_FPS = "fps"
+        const val EXTRA_BITRATE = "bitrate"
+        // Defaults when the computer does not ask for anything specific.
+        // 60 fps matches what the panel can actually show; the bitrate is high
+        // enough that H.265 at 60 fps does not turn into mush on motion.
+        const val DEFAULT_FPS = 60
+        const val DEFAULT_BITRATE = 12_000_000
         private const val CHANNEL = "mirror"
         private const val NOTIFICATION_ID = 42
         private const val NOTIFICATION_CONTROL = 43
@@ -62,25 +69,49 @@ class MirrorService : Service() {
         var streaming: Boolean = false
             private set
 
+        /** True while screen-capture consent from an earlier start is usable. */
+        @Volatile
+        var hasProjection: Boolean = false
+            private set
+
+        /** Which source is actually being mirrored right now: screen/camera. */
+        @Volatile
+        var streamingSource: String = ""
+            private set
+
         @Volatile
         var lastError: String? = null
             private set
 
-        fun start(context: Context, resultCode: Int, data: Intent) {
+        fun start(
+            context: Context,
+            resultCode: Int,
+            data: Intent,
+            fps: Int = DEFAULT_FPS,
+            bitrate: Int = DEFAULT_BITRATE,
+        ) {
             val intent = Intent(context, MirrorService::class.java).apply {
                 action = ACTION_START
                 putExtra(EXTRA_RESULT_CODE, resultCode)
                 putExtra(EXTRA_RESULT_DATA, data)
                 putExtra(EXTRA_SOURCE, "screen")
+                putExtra(EXTRA_FPS, fps)
+                putExtra(EXTRA_BITRATE, bitrate)
             }
-            context.startForegroundService(intent)
+            runCatching { context.startForegroundService(intent) }
         }
 
         /** Camera mirror: no screen-capture consent and no projection. */
-        fun startCamera(context: Context) {
+        fun startCamera(
+            context: Context,
+            fps: Int = DEFAULT_FPS,
+            bitrate: Int = DEFAULT_BITRATE,
+        ) {
             val intent = Intent(context, MirrorService::class.java).apply {
                 action = ACTION_START
                 putExtra(EXTRA_SOURCE, "camera")
+                putExtra(EXTRA_FPS, fps)
+                putExtra(EXTRA_BITRATE, bitrate)
             }
             context.startForegroundService(intent)
         }
@@ -94,6 +125,8 @@ class MirrorService : Service() {
 
     private var engine: MirrorEngine? = null
     private var camera: MirrorCamera? = null
+    /** Screen-capture consent, kept alive across camera switches. */
+    private var projection: MediaProjection? = null
     private var worker: HandlerThread? = null
     private var handler: Handler? = null
 
@@ -110,6 +143,10 @@ class MirrorService : Service() {
         when (intent?.action) {
             ACTION_START -> {
                 val source = intent.getStringExtra(EXTRA_SOURCE) ?: "screen"
+                val fps = intent.getIntExtra(EXTRA_FPS, DEFAULT_FPS)
+                    .coerceIn(15, 120)
+                val bitrate = intent.getIntExtra(EXTRA_BITRATE, DEFAULT_BITRATE)
+                    .coerceIn(2_000_000, 60_000_000)
                 val code = intent.getIntExtra(EXTRA_RESULT_CODE, 0)
                 @Suppress("DEPRECATION")
                 val data: Intent? = intent.getParcelableExtra(EXTRA_RESULT_DATA)
@@ -120,20 +157,36 @@ class MirrorService : Service() {
                     return START_NOT_STICKY
                 }
                 if (source == "camera") {
-                    startForegroundForMirror(camera = true)
-                    stopEngine()
-                    val active = MirrorCamera(this, RemoteClient(pairing)) { reason ->
+                    val granted = checkSelfPermission(android.Manifest.permission.CAMERA) ==
+                        android.content.pm.PackageManager.PERMISSION_GRANTED
+                    if (!granted) {
+                        lastError = "Camera permission is not granted"
+                        notifyProblem("Open Omarchy Remote and allow the camera")
+                        stopSelf()
+                        return START_NOT_STICKY
+                    }
+                    if (!startForegroundForMirror(camera = true)) {
+                        return START_NOT_STICKY
+                    }
+                    // Release everything, projection included. Reusing a
+                    // projection whose VirtualDisplay was released produces a
+                    // black picture (the system still calls it current), so the
+                    // way back asks for consent again instead of showing black.
+                    stopEngine(notifyComputer = false)
+                    val active = MirrorCamera(this, RemoteClient(pairing), fps, bitrate) { reason ->
                         lastError = reason
                         stopSelf()
                     }
                     camera = active
                     if (!active.start()) {
-                        lastError = "Camera unavailable"
+                        lastError = active.lastError.ifBlank { "Camera unavailable" }
+                        notifyProblem("Camera: ${active.lastError.ifBlank { "could not be opened" }}")
                         stopEngine()
                         stopSelf()
                         return START_NOT_STICKY
                     }
                     streaming = true
+                    streamingSource = "camera"
                     lastError = null
                     Log.i(TAG, "camera mirror started for ${pairing.host}")
                     return START_NOT_STICKY
@@ -143,22 +196,43 @@ class MirrorService : Service() {
                     stopSelf()
                     return START_NOT_STICKY
                 }
-                startForegroundForMirror()
-                val projection = getSystemService(MediaProjectionManager::class.java)
+                if (!startForegroundForMirror()) {
+                    return START_NOT_STICKY
+                }
+                // Reuse the live consent after a camera round-trip; only ask the
+                // system for a new one when there is none.
+                val reused = projection
+                val obtained = reused ?: getSystemService(MediaProjectionManager::class.java)
                     ?.getMediaProjection(code, data)
-                if (projection == null) {
+                if (obtained == null) {
                     lastError = "Screen capture was not granted"
                     stopSelf()
                     return START_NOT_STICKY
                 }
-                stopEngine()
-                val created = MirrorEngine(this, projection, pairing) { reason ->
+                projection = obtained
+                hasProjection = true
+                stopEngine(notifyComputer = false, keepProjection = true)
+                val created = MirrorEngine(this, obtained, pairing, fps, bitrate) { reason ->
                     lastError = reason
                     stopSelf()
                 }
                 engine = created
-                created.start()
+                val started = runCatching { created.start() }
+                if (started.isFailure || engine === created && !created.isRunning()) {
+                    // The system invalidated the reused consent: releasing the
+                    // VirtualDisplay when the camera took over makes it
+                    // non-current. Say what to do instead of dying.
+                    hasProjection = false
+                    projection = null
+                    runCatching { created.stop() }
+                    engine = null
+                    lastError = "Screen capture permission expired"
+                    notifyProblem("Open Omarchy Remote and allow screen capture")
+                    stopSelf()
+                    return START_NOT_STICKY
+                }
                 streaming = true
+                streamingSource = "screen"
                 lastError = null
                 Log.i(TAG, "mirror started for ${pairing.host}:${pairing.port}")
                 // Without the accessibility service the window shows the
@@ -202,12 +276,51 @@ class MirrorService : Service() {
         manager.notify(NOTIFICATION_CONTROL, notification)
     }
 
-    private fun stopEngine() {
-        val wasStreaming = engine != null
-        engine?.stop()
+    /** A short, dismissable notice for a mirror problem the user must fix. */
+    private fun notifyProblem(detail: String) {
+        val manager = getSystemService(NotificationManager::class.java) ?: return
+        val open = PendingIntent.getActivity(
+            this,
+            3,
+            Intent(this, MainActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val notification = Notification.Builder(this, CHANNEL)
+            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setContentTitle("Mirror unavailable")
+            .setContentText(detail)
+            .setContentIntent(open)
+            .setAutoCancel(true)
+            .build()
+        runCatching { manager.notify(NOTIFICATION_CONTROL + 1, notification) }
+    }
+
+    /**
+     * Releases the capture engines.
+     *
+     * `notifyComputer = false` is for a source switch: the computer asked for
+     * the *other* source, so telling it "the mirror stopped" killed the window
+     * we were about to serve.
+     */
+    private fun stopEngine(
+        notifyComputer: Boolean = true,
+        keepProjection: Boolean = false,
+    ) {
+        streamingSource = ""
+        val wasStreaming = (engine != null || camera != null)
+        camera?.stop()
+        camera = null
+        engine?.stop(keepProjection = keepProjection)
         engine = null
+        if (!keepProjection) {
+            Log.i(TAG, "stopEngine: stopping projection", Throwable("caller"))
+            runCatching { projection?.stop() }
+            projection = null
+            hasProjection = false
+        }
         streaming = false
-        if (wasStreaming) {
+        if (wasStreaming && notifyComputer) {
             // Stopped from the phone (notification action or "Stop sharing"):
             // close the window on the computer too, which would otherwise sit
             // there showing the last frame.
@@ -236,7 +349,7 @@ class MirrorService : Service() {
         manager.createNotificationChannel(channel)
     }
 
-    private fun startForegroundForMirror(camera: Boolean = false) {
+    private fun startForegroundForMirror(camera: Boolean = false): Boolean {
         val open = PendingIntent.getActivity(
             this,
             0,
@@ -262,10 +375,20 @@ class MirrorService : Service() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             val type = if (camera) ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA
             else ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
-            startForeground(NOTIFICATION_ID, notification, type)
+            // Throwing here killed the whole process, which looked like "the
+            // mirror crashed". Report it instead.
+            val started = runCatching { startForeground(NOTIFICATION_ID, notification, type) }
+            if (started.isFailure) {
+                lastError = started.exceptionOrNull()?.message
+                    ?: "This Android version refused the mirror service"
+                notifyProblem("Open Omarchy Remote and try again")
+                stopSelf()
+                return false
+            }
         } else {
             startForeground(NOTIFICATION_ID, notification)
         }
+        return true
     }
 }
 
@@ -274,6 +397,8 @@ private class MirrorEngine(
     private val context: Context,
     private val projection: MediaProjection,
     private val pairing: Pairing,
+    private val fps: Int = MirrorService.DEFAULT_FPS,
+    private val bitrate: Int = MirrorService.DEFAULT_BITRATE,
     private val onFatal: (String) -> Unit,
 ) {
     private companion object {
@@ -311,6 +436,11 @@ private class MirrorEngine(
     private val uploadThread = Thread({ uploadLoop() }, "mirror-upload")
     private val readerThread = Thread({ inputLoop() }, "mirror-reader")
 
+    @Volatile
+    private var alive = false
+
+    fun isRunning(): Boolean = alive
+
     fun start() {
         projectionCallback = object : MediaProjection.Callback() {
             override fun onStop() {
@@ -322,6 +452,7 @@ private class MirrorEngine(
 
         size = screenSize()
         startEncoder(size)
+        alive = true
         // Best effort: a device or an app that forbids playback capture simply
         // leaves the mirror silent.
         val captured = MirrorAudio(projection, client) { reason ->
@@ -338,19 +469,33 @@ private class MirrorEngine(
         watchRotation()
     }
 
-    fun stop() {
+    /**
+     * @param keepProjection leave the MediaProjection alive. Screen capture
+     * consent is granted once per session and its dialog can only be opened
+     * from a foreground activity, so switching to the camera and back must not
+     * tear the projection down: the phone would need a new dialog the app
+     * cannot show while it is in the background.
+     */
+    fun stop(keepProjection: Boolean = false) {
         if (stopped) return
         stopped = true
+        alive = false
         displayListener?.let {
             runCatching {
                 context.getSystemService(DisplayManager::class.java)?.unregisterDisplayListener(it)
             }
         }
         displayListener = null
-        // Removing the callback without stopping the projection leaks the
-        // capture session on some builds; stop it first, then forget it.
-        runCatching { projection.stop() }
-        projectionCallback?.let { runCatching { projection.unregisterCallback(it) } }
+        if (!keepProjection) {
+            // Removing the callback without stopping the projection leaks the
+            // capture session on some builds; stop it first, then forget it.
+            Log.i(TAG, "engine stop: stopping projection", Throwable("caller"))
+            runCatching { projection.stop() }
+            projectionCallback?.let { runCatching { projection.unregisterCallback(it) } }
+            projectionCallback = null
+        }
+        // The callback belongs to the engine; always forget it so a later
+        // engine can register its own.
         projectionCallback = null
         audio?.stop()
         audio = null
@@ -419,8 +564,10 @@ private class MirrorEngine(
                 MediaFormat.KEY_COLOR_FORMAT,
                 MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface,
             )
-            setInteger(MediaFormat.KEY_BIT_RATE, BIT_RATE)
-            setInteger(MediaFormat.KEY_FRAME_RATE, FRAME_RATE)
+            setInteger(MediaFormat.KEY_BIT_RATE, bitrate)
+            setInteger(MediaFormat.KEY_FRAME_RATE, fps)
+            // Give the encoder headroom to absorb a burst instead of dropping to
+            // a lower rate the moment the picture moves.
             setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, I_FRAME_SECONDS)
             setInteger(
                 MediaFormat.KEY_BITRATE_MODE,
@@ -550,7 +697,7 @@ private class MirrorEngine(
         val current = size
         val kind = if (mime.equals(MediaFormat.MIMETYPE_VIDEO_HEVC, true)) "hevc" else "h264"
         sink.writeUtf8(
-            "{\"w\":${current.x},\"h\":${current.y},\"fps\":$FRAME_RATE,\"codec\":\"$kind\"}\n"
+            "{\"w\":${current.x},\"h\":${current.y},\"fps\":$fps,\"codec\":\"$kind\"}\n"
         )
         sink.flush()
         // Coalesce what is ready and flush in larger pieces. One flush per

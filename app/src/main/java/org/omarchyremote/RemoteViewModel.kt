@@ -50,8 +50,12 @@ data class RemoteUiState(
     val mirrorRequested: Boolean = false,
     /** "screen" or "camera": what the computer asked to be mirrored. */
     val mirrorSource: String = "screen",
+    val mirrorFps: Int = 0,
+    val mirrorBitrate: Int = 0,
     /** This phone is capturing and streaming right now. */
     val mirrorActive: Boolean = false,
+    /** Which source the phone is streaming right now: "screen" or "camera". */
+    val mirrorActiveSource: String = "",
     /** Control needs the accessibility service, which is off. */
     val mirrorControlOff: Boolean = false,
 )
@@ -224,7 +228,10 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
                     disconnected = snapshot.disconnected,
                     mirrorRequested = snapshot.mirrorRequested,
                     mirrorSource = snapshot.mirrorSource,
+                    mirrorFps = snapshot.mirrorFps,
+                    mirrorBitrate = snapshot.mirrorBitrate,
                     mirrorActive = MirrorService.streaming,
+                    mirrorActiveSource = MirrorService.streamingSource,
                     mirrorControlOff = snapshot.mirrorRequested && !MirrorInput.available(),
                 )
             }

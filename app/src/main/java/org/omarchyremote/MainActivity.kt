@@ -20,6 +20,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
@@ -191,13 +192,25 @@ private fun App(
     // re-armed while a dialog is up, so a flag keeps a 1 s poll from stacking
     // consent prompts.
     var consentPending by remember { mutableStateOf(false) }
+    // The launcher callbacks are created once, so they must read the current
+    // request through a holder rather than a value captured at composition.
+    val quality by rememberUpdatedState(
+        state.mirrorFps.takeIf { it > 0 } to state.mirrorBitrate.takeIf { it > 0 }
+    )
     val projectionConsent = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { result ->
         consentPending = false
         val data = result.data
         if (result.resultCode == android.app.Activity.RESULT_OK && data != null) {
-            MirrorService.start(context, result.resultCode, data)
+            val (fps, bitrate) = quality
+            MirrorService.start(
+                context,
+                result.resultCode,
+                data,
+                fps = fps ?: MirrorService.DEFAULT_FPS,
+                bitrate = bitrate ?: MirrorService.DEFAULT_BITRATE,
+            )
         } else {
             // Declining is a real answer: tell the computer to drop the window
             // instead of asking again on the next poll.
@@ -212,24 +225,65 @@ private fun App(
     ) { granted ->
         cameraPending = false
         if (granted) {
-            MirrorService.startCamera(context)
+            val (fps, bitrate) = quality
+            MirrorService.startCamera(
+                context,
+                fps = fps ?: MirrorService.DEFAULT_FPS,
+                bitrate = bitrate ?: MirrorService.DEFAULT_BITRATE,
+            )
         } else {
             viewModel.declineMirror()
         }
     }
 
-    LaunchedEffect(state.mirrorRequested, state.mirrorActive, state.mirrorSource) {
-        if (!state.mirrorRequested || state.mirrorActive) return@LaunchedEffect
+    LaunchedEffect(
+        state.mirrorRequested,
+        state.mirrorActive,
+        state.mirrorSource,
+        state.mirrorActiveSource,
+    ) {
+        if (!state.mirrorRequested) return@LaunchedEffect
+        // Already streaming the source that was asked for: nothing to do.
+        // Streaming the *other* source means the computer pressed ⇄, and the
+        // old guard (`mirrorActive` alone) ignored that, so the phone kept
+        // sending the screen while the window said camera.
+        if (state.mirrorActive && state.mirrorActiveSource == state.mirrorSource) {
+            return@LaunchedEffect
+        }
         if (state.mirrorSource == "camera") {
             if (cameraPending) return@LaunchedEffect
             val granted = ContextCompat.checkSelfPermission(
                 context, Manifest.permission.CAMERA
             ) == PackageManager.PERMISSION_GRANTED
             if (granted) {
-                MirrorService.startCamera(context)
+                val (fps, bitrate) = quality
+                MirrorService.startCamera(
+                    context,
+                    fps = fps ?: MirrorService.DEFAULT_FPS,
+                    bitrate = bitrate ?: MirrorService.DEFAULT_BITRATE,
+                )
             } else {
                 cameraPending = true
                 cameraPermission.launch(Manifest.permission.CAMERA)
+            }
+            return@LaunchedEffect
+        }
+        // A consent from an earlier start is still alive (a camera round-trip
+        // keeps it): the service can restart the screen encoder without the
+        // system dialog, which cannot even be shown from the background.
+        // Nothing usable: the system dialog needs a visible activity. If the
+        // app is in the background, surface it instead of failing silently.
+        val host = activity
+        if (host != null && !host.lifecycle.currentState.isAtLeast(
+                androidx.lifecycle.Lifecycle.State.RESUMED
+            )
+        ) {
+            runCatching {
+                host.startActivity(
+                    Intent(context, MainActivity::class.java)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or
+                            Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+                )
             }
             return@LaunchedEffect
         }

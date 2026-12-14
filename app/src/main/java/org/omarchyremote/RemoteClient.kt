@@ -19,21 +19,41 @@ import java.util.concurrent.TimeUnit
 import javax.net.ssl.SSLContext
 import javax.net.ssl.X509TrustManager
 
+/**
+ * What the QR code gives us before pairing: the computer's address, the
+ * certificate to pin, and the one-time key that buys this phone its own token.
+ */
+data class PairingRequest(
+    val host: String,
+    val port: Int,
+    val key: String,
+    val fingerprint: String,
+) {
+    val baseUrl: String get() = "https://$host:$port"
+}
+
 /** A paired computer: where it is, how to reach it, and which certificate to trust. */
 data class Pairing(
     val host: String,
     val port: Int,
     val token: String,
     val fingerprint: String,
+    /** This phone's id on the computer; the token belongs to it. */
+    val deviceId: String = "",
+    /** Human name the computer knows this phone by. */
+    val deviceName: String = "",
 ) {
     val baseUrl: String get() = "https://$host:$port"
 
     companion object {
         /**
          * Parses the payload the computer encodes in its QR code:
-         *   https://192.168.1.177:8765/#t=<token>&f=<SHA-256 fingerprint>
+         *   https://192.168.1.177:8765/#p=<pairing key>&f=<SHA-256 fingerprint>
+         *
+         * The key is not an API token: it is traded for this phone's own token in
+         * [pair], which is what lets the computer tell several phones apart.
          */
-        fun fromQr(payload: String): Pairing? {
+        fun fromQr(payload: String): PairingRequest? {
             val trimmed = payload.trim()
             if (!trimmed.startsWith("https://")) return null
 
@@ -49,19 +69,20 @@ data class Pairing(
             if (host.isBlank() || host.any { it.isWhitespace() }) return null
             if (port !in 1..65535) return null
 
-            var token = ""
+            var pairingKey = ""
             var fingerprint = ""
             for (part in fragment.split('&')) {
-                val key = part.substringBefore('=', "")
+                val name = part.substringBefore('=', "")
                 val value = part.substringAfter('=', "")
-                when (key) {
-                    "t" -> token = value
+                when (name) {
+                    "p" -> pairingKey = value
+                    "t" -> pairingKey = value   // older QR format
                     "f" -> fingerprint = value
                 }
             }
-            if (token.isBlank() || fingerprint.isBlank()) return null
+            if (pairingKey.isBlank() || fingerprint.isBlank()) return null
 
-            return Pairing(host, port, token, normalizeFingerprint(fingerprint))
+            return PairingRequest(host, port, pairingKey, normalizeFingerprint(fingerprint))
         }
 
         private fun normalizeFingerprint(value: String): String =
@@ -153,24 +174,8 @@ class RemoteClient(private val pairing: Pairing) {
         .callTimeout(0, TimeUnit.MILLISECONDS)
         .build()
 
-    private fun buildClient(expectedFingerprint: String): OkHttpClient {
-        val trustManager = FingerprintTrustManager(expectedFingerprint)
-        val sslContext = SSLContext.getInstance("TLS").apply {
-            init(null, arrayOf<X509TrustManager>(trustManager), SecureRandom())
-        }
-        return OkHttpClient.Builder()
-            .sslSocketFactory(sslContext.socketFactory, trustManager)
-            // The certificate carries no SAN for the LAN address; the pin is the
-            // identity check that matters, so hostname matching is deliberate off.
-            .hostnameVerifier { _, _ -> true }
-            // A redirect must never forward the X-Token header to another
-            // origin; the pinned certificate is the only allowed server.
-            .followRedirects(false)
-            .followSslRedirects(false)
-            .connectTimeout(5, TimeUnit.SECONDS)
-            .readTimeout(8, TimeUnit.SECONDS)
-            .build()
-    }
+    private fun buildClient(expectedFingerprint: String): OkHttpClient =
+        pinnedClient(expectedFingerprint)
 
     fun snapshot(): RemoteSnapshot {
         val body = get("/api/state")
@@ -330,8 +335,14 @@ class RemoteClient(private val pairing: Pairing) {
     }
 
     /** Tells the computer to stop serving, so both sides end the session. */
+    /**
+     * Forget this computer on both sides.
+     *
+     * Only this phone's pairing is removed; the service keeps running for any
+     * other paired phone.
+     */
     fun disconnect() {
-        runCatching { post("/api/disconnect", "{}") }
+        runCatching { post("/api/unpair", "{}") }
     }
 
     fun muteNotifications(muted: Boolean) {
@@ -618,6 +629,69 @@ class RemoteClient(private val pairing: Pairing) {
     companion object {
         private val JSON = "application/json; charset=utf-8".toMediaType()
         private const val MAX_ART_BYTES = 4L * 1024 * 1024
+
+        /** An OkHttp client that trusts exactly one certificate. */
+        fun pinnedClient(expectedFingerprint: String): OkHttpClient {
+            val trustManager = FingerprintTrustManager(expectedFingerprint)
+            val sslContext = SSLContext.getInstance("TLS").apply {
+                init(null, arrayOf<X509TrustManager>(trustManager), SecureRandom())
+            }
+            return OkHttpClient.Builder()
+                .sslSocketFactory(sslContext.socketFactory, trustManager)
+                // The certificate carries no SAN for the LAN address; the pin is
+                // the identity check that matters, so hostname matching is off.
+                .hostnameVerifier { _, _ -> true }
+                // A redirect must never forward the X-Token header to another
+                // origin; the pinned certificate is the only allowed server.
+                .followRedirects(false)
+                .followSslRedirects(false)
+                .connectTimeout(5, TimeUnit.SECONDS)
+                .readTimeout(8, TimeUnit.SECONDS)
+                .build()
+        }
+
+        /**
+         * Trades the QR pairing key for this phone's own token.
+         *
+         * Every phone gets a different token, so the computer can tell them
+         * apart: one phone cannot read another's clipboard, files, or
+         * notifications even though they are paired to the same computer.
+         */
+        fun pair(
+            request: PairingRequest,
+            deviceId: String,
+            deviceName: String,
+        ): Pairing {
+            val client = pinnedClient(request.fingerprint)
+            val body = JSONObject()
+                .put("key", request.key)
+                .put("id", deviceId)
+                .put("name", deviceName)
+                .toString()
+            val httpRequest = Request.Builder()
+                .url("${request.baseUrl}/api/pair")
+                .post(body.toRequestBody(JSON))
+                .build()
+            client.newCall(httpRequest).execute().use { response ->
+                if (response.code == 401) {
+                    throw PairingExpiredException("The pairing code is no longer valid")
+                }
+                if (!response.isSuccessful) {
+                    throw IllegalStateException("Pairing failed: HTTP ${response.code}")
+                }
+                val root = JSONObject(response.body.string())
+                val token = root.optString("token", "")
+                if (token.isBlank()) throw IllegalStateException("Pairing returned no token")
+                return Pairing(
+                    host = request.host,
+                    port = request.port,
+                    token = token,
+                    fingerprint = request.fingerprint,
+                    deviceId = root.optString("deviceId", deviceId),
+                    deviceName = root.optString("name", deviceName),
+                )
+            }
+        }
     }
 }
 
@@ -652,13 +726,26 @@ object PairingStore {
     private const val KEY_PORT = "port"
     private const val KEY_TOKEN = "token"
     private const val KEY_FINGERPRINT = "fingerprint"
+    private const val KEY_DEVICE_ID = "deviceId"
+    private const val KEY_DEVICE_NAME = "deviceName"
+
+    // The identity of this phone survives unpairing: pairing again updates the
+    // same device on the computer instead of leaving a duplicate behind.
+    private const val IDENTITY = "device"
 
     fun load(context: Context): Pairing? {
         val prefs = context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
         val host = prefs.getString(KEY_HOST, null) ?: return null
         val token = prefs.getString(KEY_TOKEN, null) ?: return null
         val fingerprint = prefs.getString(KEY_FINGERPRINT, null) ?: return null
-        return Pairing(host, prefs.getInt(KEY_PORT, 8765), token, fingerprint)
+        return Pairing(
+            host = host,
+            port = prefs.getInt(KEY_PORT, 8765),
+            token = token,
+            fingerprint = fingerprint,
+            deviceId = prefs.getString(KEY_DEVICE_ID, null).orEmpty(),
+            deviceName = prefs.getString(KEY_DEVICE_NAME, null).orEmpty(),
+        )
     }
 
     fun save(context: Context, pairing: Pairing) {
@@ -667,10 +754,33 @@ object PairingStore {
             .putInt(KEY_PORT, pairing.port)
             .putString(KEY_TOKEN, pairing.token)
             .putString(KEY_FINGERPRINT, pairing.fingerprint)
+            .putString(KEY_DEVICE_ID, pairing.deviceId)
+            .putString(KEY_DEVICE_NAME, pairing.deviceName)
             .apply()
     }
 
     fun clear(context: Context) {
         context.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().clear().apply()
+    }
+
+    /** Stable id for this phone, generated once. */
+    fun deviceId(context: Context): String {
+        val prefs = context.getSharedPreferences(IDENTITY, Context.MODE_PRIVATE)
+        val existing = prefs.getString(KEY_DEVICE_ID, null)
+        if (!existing.isNullOrBlank()) return existing
+        val generated = java.util.UUID.randomUUID().toString().replace("-", "").take(16)
+        prefs.edit().putString(KEY_DEVICE_ID, generated).apply()
+        return generated
+    }
+
+    /** A name the computer can show; the phone's model is a good default. */
+    fun deviceName(context: Context): String {
+        val prefs = context.getSharedPreferences(IDENTITY, Context.MODE_PRIVATE)
+        val saved = prefs.getString(KEY_DEVICE_NAME, null)
+        if (!saved.isNullOrBlank()) return saved
+        val model = android.os.Build.MODEL?.trim().orEmpty()
+        val name = model.ifBlank { "Android phone" }
+        prefs.edit().putString(KEY_DEVICE_NAME, name).apply()
+        return name
     }
 }

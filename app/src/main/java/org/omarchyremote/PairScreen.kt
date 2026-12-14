@@ -44,9 +44,10 @@ import coil3.request.ImageRequest
 fun PairScreen(
     cameraGranted: Boolean,
     requestCamera: () -> Unit,
-    onPaired: (Pairing) -> Unit,
+    onPaired: (PairingRequest) -> Unit,
     expired: Boolean = false,
     stopped: Boolean = false,
+    error: String? = null,
 ) {
     var scanning by remember { mutableStateOf(false) }
 
@@ -59,9 +60,9 @@ fun PairScreen(
                 requestCamera = requestCamera,
                 onCancel = { scanning = false },
                 onPayload = { payload ->
-                    Pairing.fromQr(payload)?.let { pairing ->
+                    Pairing.fromQr(payload)?.let { request ->
                         scanning = false
-                        onPaired(pairing)
+                        onPaired(request)
                     }
                 },
             )
@@ -111,10 +112,19 @@ fun PairScreen(
                     textAlign = TextAlign.Center,
                 )
 
-                if (stopped) {
+                if (error != null) {
                     Spacer(Modifier.height(16.dp))
                     Text(
-                        "The computer stopped the session. Start it again from the bar, then scan the new QR code.",
+                        error,
+                        color = OmarchyUrgent,
+                        fontSize = 13.sp,
+                        lineHeight = 18.sp,
+                        textAlign = TextAlign.Center,
+                    )
+                } else if (stopped) {
+                    Spacer(Modifier.height(16.dp))
+                    Text(
+                        "The computer stopped the session. Start it again from the bar; no new scan is needed.",
                         color = OmarchyUrgent,
                         fontSize = 13.sp,
                         lineHeight = 18.sp,
@@ -123,7 +133,7 @@ fun PairScreen(
                 } else if (expired) {
                     Spacer(Modifier.height(16.dp))
                     Text(
-                        "Pairing expired — the computer restarted. Scan the new QR code.",
+                        "The computer no longer recognises this phone. Scan its QR code again.",
                         color = OmarchyUrgent,
                         fontSize = 13.sp,
                         lineHeight = 18.sp,
@@ -154,7 +164,7 @@ fun PairScreen(
                 )
                 Spacer(Modifier.width(9.dp))
                 Text(
-                    "Pairing resets when the computer restarts",
+                    "Pair once — the computer remembers this phone",
                     color = OmarchyMuted,
                     fontSize = 12.sp,
                 )

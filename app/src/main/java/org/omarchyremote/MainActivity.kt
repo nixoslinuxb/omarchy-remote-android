@@ -28,6 +28,7 @@ import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
 
@@ -110,6 +111,8 @@ private fun App(
     var showShortcuts by remember { mutableStateOf(false) }
     var showTerminal by remember { mutableStateOf(false) }
     var connecting by remember { mutableStateOf(false) }
+    var scanningDone by remember { mutableStateOf<PairingRequest?>(null) }
+    var pairingError by remember { mutableStateOf<String?>(null) }
 
     // The listener needs access before it can forward anything.
     var notifyAccess by remember { mutableStateOf(hasNotificationAccess(context)) }
@@ -118,6 +121,28 @@ private fun App(
         ActivityResultContracts.OpenMultipleDocuments()
     ) { uris: List<Uri> ->
         if (uris.isNotEmpty()) viewModel.uploadFiles(uris)
+    }
+
+    // Trade the QR key for this phone's own token, then attach.
+    LaunchedEffect(scanningDone) {
+        val request = scanningDone ?: return@LaunchedEffect
+        val result = withContext(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching {
+                RemoteClient.pair(
+                    request,
+                    PairingStore.deviceId(context),
+                    PairingStore.deviceName(context),
+                )
+            }
+        }
+        scanningDone = null
+        result.onSuccess { issued ->
+            PairingStore.save(context, issued)
+            pairing = issued
+        }.onFailure { error ->
+            connecting = false
+            pairingError = error.message ?: "Could not pair"
+        }
     }
 
     LaunchedEffect(pairing) {
@@ -327,14 +352,18 @@ private fun App(
         PairScreen(
             cameraGranted = cameraGranted,
             requestCamera = requestCamera,
-            onPaired = { scanned ->
-                PairingStore.save(context, scanned)
+            onPaired = { request ->
+                // The QR only carries the pairing key; the token is issued by
+                // the computer per phone, so this needs one network round trip.
                 pairingExpired = false
                 serviceStopped = false
-                pairing = scanned
+                pairingError = null
+                connecting = true
+                scanningDone = request
             },
             expired = pairingExpired,
             stopped = serviceStopped,
+            error = pairingError,
         )
         return
     }

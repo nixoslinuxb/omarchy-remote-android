@@ -79,7 +79,9 @@ trackpad with the phone keyboard open.
   network loss. It only returns to the QR screen when the computer really
   stopped the service (refused connection, confirmed by the `/health` probe), when
   the computer restarted (certificate changed), or when you unpair by hand.
-- QR-only pairing; there is no manual link entry
+- QR-only pairing; there is no manual link entry. The code carries a one-time
+  key, and the app trades it for a token of its own — so several phones can be
+  paired to one computer, each with its own clipboard, files and messages.
 - Album art, title, artist, album, live playback state
 - **Send clipboard**: one tap copies the phone clipboard onto the computer
 - **Receive clipboard**: when the bar's paste icon is pressed, the next poll puts

@@ -128,12 +128,15 @@ private fun App(
         val request = scanningDone ?: return@LaunchedEffect
         val result = withContext(kotlinx.coroutines.Dispatchers.IO) {
             runCatching {
-                // If this phone already holds a token for this very computer,
-                // present it: that proves the device id is ours and keeps the
-                // same identity instead of appearing as a second phone.
+                // If this phone already holds a token for this computer, present
+                // it: that proves the device id is ours and keeps the same
+                // identity instead of appearing as a second phone. The cert
+                // changes on every service start, so the proof is tied to the
+                // host and port, not to the old fingerprint; the new QR's
+                // fingerprint still pins the connection this proof travels on.
                 val previous = PairingStore.previous(context)
                 val proof = previous
-                    ?.takeIf { it.baseUrl == request.baseUrl && it.fingerprint == request.fingerprint }
+                    ?.takeIf { it.baseUrl == request.baseUrl }
                     ?.token
                 RemoteClient.pair(
                     request,

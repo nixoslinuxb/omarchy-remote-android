@@ -5,8 +5,8 @@ returning device from one that merely guessed its id. The token is kept outside
 the pairing record that is cleared, so when the computer stops — or the app is
 reinstalled over itself — scanning the QR again lands on the same device entry
 instead of adding a second copy of the phone with its own file queue, clipboard
-and notifications. The saved token is only sent to the same host, port and pinned
-certificate.
+and notifications. The saved token is only sent to the same computer address (host and port);
+the connection it travels on is still pinned to the new QR's certificate.
 
 This goes with the plugin's device-bound pairing and mirror sessions: a phone can
 no longer take over another phone's id, watch another phone's mirror, reply to

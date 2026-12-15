@@ -85,11 +85,15 @@ trackpad with the phone keyboard open.
 - Album art, title, artist, album, live playback state
 - **Send clipboard**: one tap copies the phone clipboard onto the computer. When
   another phone is connected, a small sheet first asks which device it should go
-  to: the computer, or one of the other connected phones (the computer relays it
-  into that phone's clipboard queue).
-- **Receive clipboard**: when the bar's paste icon is pressed — or another phone
-  shares its clipboard — the next poll puts the text on this phone (with a
-  short notice)
+  to: the computer, or one of the other connected phones. Sent to another phone
+  it is an offer the recipient has to accept.
+- **Receive clipboard**: when the bar's paste icon is pressed, the next poll puts
+  the computer's clipboard on this phone (with a short notice). A clipboard
+  shared by another phone appears as a card naming the sender with accept and
+  decline buttons; the text only lands on this phone's clipboard when accepted.
+- **Receive files from another phone**: files another phone shares arrive in
+  `Downloads/OmarchyRemote/` with the same received notification. Phone-to-phone
+  transfers are capped (1 GiB per file, 2 GiB / 200 files queued per phone)
 - **Send files or photos**: pick one or several at once; each lands in
   `~/Documents/omarchy-remote/`, sent one after another with a "Sent n of m"
   counter. With another phone connected, the same device sheet asks whether the

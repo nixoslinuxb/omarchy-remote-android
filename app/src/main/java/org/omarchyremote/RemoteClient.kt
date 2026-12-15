@@ -133,6 +133,14 @@ data class PhoneNotification(
     val canRead: Boolean = false,
 )
 
+/** Clipboard text another phone wants to put on this phone; needs consent. */
+data class PendingClipboard(
+    val id: String,
+    val from: String,
+    val fromName: String,
+    val text: String,
+)
+
 /** Another phone paired to the same computer, as the computer lists it. */
 data class DeviceChoice(
     val id: String,
@@ -345,6 +353,39 @@ class RemoteClient(private val pairing: Pairing) {
                 !response.isSuccessful -> throw IllegalStateException("HTTP ${response.code}")
             }
         }
+    }
+
+    /** Clipboard offers another phone is waiting for this phone to accept. */
+    fun pendingClipboards(): List<PendingClipboard> {
+        val root = JSONObject(get("/api/clipboard/pending"))
+        val array = root.optJSONArray("items") ?: return emptyList()
+        val out = ArrayList<PendingClipboard>(array.length())
+        for (i in 0 until array.length()) {
+            val entry = array.optJSONObject(i) ?: continue
+            val id = entry.optString("id", "")
+            val text = entry.optString("text", "")
+            if (id.isEmpty() || text.isEmpty()) continue
+            out.add(
+                PendingClipboard(
+                    id = id,
+                    from = entry.optString("from", ""),
+                    fromName = entry.optString("fromName", "Phone").ifBlank { "Phone" },
+                    text = text,
+                )
+            )
+        }
+        return out
+    }
+
+    /** Tells the computer this phone accepted or declined an offered clipboard. */
+    fun resolvePendingClipboard(id: String, accept: Boolean) {
+        post(
+            "/api/clipboard/pending",
+            JSONObject()
+                .put("id", id)
+                .put("action", if (accept) "accept" else "decline")
+                .toString(),
+        )
     }
 
     /** Text the computer copied, published when the bar's paste icon is pressed. */

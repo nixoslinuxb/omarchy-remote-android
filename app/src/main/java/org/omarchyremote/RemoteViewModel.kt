@@ -58,6 +58,8 @@ data class RemoteUiState(
     val mirrorActiveSource: String = "",
     /** Control needs the accessibility service, which is off. */
     val mirrorControlOff: Boolean = false,
+    /** Clipboard shares from other phones waiting for an accept / decline. */
+    val pendingClipboards: List<PendingClipboard> = emptyList(),
     /** Every phone the computer knows about, this one included. */
     val devices: List<DeviceChoice> = emptyList(),
     /** This phone's own id on the computer. */
@@ -256,6 +258,7 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
             loadArtwork(snapshot.player)
             reportMirrorControl(active)
             syncClipboard(active)
+            syncPendingClipboards(active)
             syncOutbox(active)
             applyNotifyActions(active)
         }.onFailure { error ->
@@ -352,8 +355,55 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
             val result = withContext(Dispatchers.IO) {
                 runCatching { active.clipboard(text, target) }
             }
-            result.onSuccess { showNotice("Clipboard sent" + targetSuffix(target)) }
-                .onFailure { handleFailure(it) }
+            result.onSuccess {
+                // Sharing with another phone goes through the recipient's
+                // consent: it only reaches their clipboard once accepted.
+                val waiting = if (target.isNotEmpty()) " — waiting for approval" else ""
+                showNotice("Clipboard sent" + targetSuffix(target) + waiting)
+            }.onFailure { handleFailure(it) }
+        }
+    }
+
+    /** Accepts an offered clipboard: puts it on this phone and tells the computer. */
+    fun acceptPendingClipboard(item: PendingClipboard) {
+        val active = client ?: return
+        val clipboard = getApplication<Application>()
+            .getSystemService(android.content.ClipboardManager::class.java)
+        clipboard?.setPrimaryClip(
+            android.content.ClipData.newPlainText("Omarchy Remote", item.text)
+        )
+        _state.update { state ->
+            state.copy(pendingClipboards = state.pendingClipboards.filterNot { it.id == item.id })
+        }
+        showNotice("Clipboard from " + item.fromName + " pasted")
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                runCatching { active.resolvePendingClipboard(item.id, accept = true) }
+            }
+        }
+    }
+
+    /** Declines an offered clipboard; this phone's clipboard is not touched. */
+    fun declinePendingClipboard(item: PendingClipboard) {
+        val active = client ?: return
+        _state.update { state ->
+            state.copy(pendingClipboards = state.pendingClipboards.filterNot { it.id == item.id })
+        }
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                runCatching { active.resolvePendingClipboard(item.id, accept = false) }
+            }
+        }
+    }
+
+    /** Polls the offers other phones are holding for this phone. */
+    private suspend fun syncPendingClipboards(active: RemoteClient) {
+        val offers = withContext(Dispatchers.IO) {
+            runCatching { active.pendingClipboards() }.getOrNull()
+        } ?: return
+        _state.update { state ->
+            if (state.pendingClipboards == offers) state
+            else state.copy(pendingClipboards = offers)
         }
     }
 

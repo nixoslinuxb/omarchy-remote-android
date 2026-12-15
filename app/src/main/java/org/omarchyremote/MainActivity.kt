@@ -473,6 +473,8 @@ private fun App(
         onSelectPlayer = { viewModel.selectPlayer(it) },
         onReply = { key, text -> NotificationBridge.get()?.reply(key, text) },
         onMarkRead = { key -> NotificationBridge.get()?.markRead(key) },
+        onAcceptClipboard = { offer -> viewModel.acceptPendingClipboard(offer) },
+        onDeclineClipboard = { offer -> viewModel.declinePendingClipboard(offer) },
         onUnpair = {
             viewModel.disconnect {
                 PairingStore.clear(context)

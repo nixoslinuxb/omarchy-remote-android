@@ -72,6 +72,8 @@ fun RemoteScreen(
     onSelectPlayer: (String) -> Unit,
     onReply: (String, String) -> Unit,
     onMarkRead: (String) -> Unit,
+    onAcceptClipboard: (PendingClipboard) -> Unit,
+    onDeclineClipboard: (PendingClipboard) -> Unit,
     onUnpair: () -> Unit,
 ) {
     val player = state.player
@@ -157,6 +159,55 @@ fun RemoteScreen(
                         onClick = onEnableMirrorControl,
                         size = 40.dp,
                         iconSize = 17.dp,
+                    )
+                }
+            }
+
+            // --- Clipboard offers from other phones ----------------------------
+            // Nothing reaches this phone's clipboard until the user accepts,
+            // so a paired sender cannot replace it silently.
+            state.pendingClipboards.forEach { offer ->
+                Spacer(Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .glassPanel(RoundedCornerShape(18.dp))
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            "Clipboard from ${offer.fromName}",
+                            color = OmarchyForeground,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            offer.text.replace('\n', ' '),
+                            color = OmarchyMuted,
+                            fontSize = 11.sp,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    GlassIconButton(
+                        icon = "check",
+                        contentDescription = "Paste clipboard from ${offer.fromName}",
+                        onClick = { onAcceptClipboard(offer) },
+                        size = 38.dp,
+                        iconSize = 16.dp,
+                        emphasised = true,
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    GlassIconButton(
+                        icon = "close",
+                        contentDescription = "Decline clipboard from ${offer.fromName}",
+                        onClick = { onDeclineClipboard(offer) },
+                        size = 38.dp,
+                        iconSize = 16.dp,
                     )
                 }
             }

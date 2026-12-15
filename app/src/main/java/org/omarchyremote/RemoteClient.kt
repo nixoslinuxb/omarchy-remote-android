@@ -749,7 +749,7 @@ object PairingStore {
         val host = prefs.getString(KEY_HOST, null) ?: return null
         val token = prefs.getString(KEY_TOKEN, null) ?: return null
         val fingerprint = prefs.getString(KEY_FINGERPRINT, null) ?: return null
-        return Pairing(
+        val pairing = Pairing(
             host = host,
             port = prefs.getInt(KEY_PORT, 8765),
             token = token,
@@ -757,6 +757,11 @@ object PairingStore {
             deviceId = prefs.getString(KEY_DEVICE_ID, null).orEmpty(),
             deviceName = prefs.getString(KEY_DEVICE_NAME, null).orEmpty(),
         )
+        // An install upgraded from a version without the "last token" store
+        // still holds a live pairing; backfill it before anything can clear
+        // the pairing record.
+        remember(context, pairing)
+        return pairing
     }
 
     fun save(context: Context, pairing: Pairing) {
@@ -768,10 +773,16 @@ object PairingStore {
             .putString(KEY_DEVICE_ID, pairing.deviceId)
             .putString(KEY_DEVICE_NAME, pairing.deviceName)
             .apply()
-        // The token outlives an ordinary clear(): when the computer stops and
-        // this phone drops back to the QR screen, scanning again sends the old
-        // token as proof, so the computer recognizes the same device instead of
-        // adding a duplicate one.
+        remember(context, pairing)
+    }
+
+    /**
+     * The token outlives an ordinary clear(): when the computer stops and this
+     * phone drops back to the QR screen, scanning again sends the old token as
+     * proof, so the computer recognizes the same device instead of adding a
+     * duplicate one.
+     */
+    private fun remember(context: Context, pairing: Pairing) {
         context.getSharedPreferences(IDENTITY, Context.MODE_PRIVATE).edit()
             .putString(KEY_LAST_HOST, pairing.host)
             .putInt(KEY_LAST_PORT, pairing.port)

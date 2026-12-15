@@ -139,6 +139,8 @@ data class PendingClipboard(
     val from: String,
     val fromName: String,
     val text: String,
+    /** True when it arrived over a direct phone-to-phone connection. */
+    val local: Boolean = false,
 )
 
 /** Another phone paired to the same computer, as the computer lists it. */
@@ -147,6 +149,29 @@ data class DeviceChoice(
     val name: String,
     /** Talking to the computer right now; only these can receive a share. */
     val online: Boolean,
+    /** Reachable directly for phone-to-phone sharing (P2P listener up). */
+    val p2p: Boolean = false,
+)
+
+/** TLS material the computer issues for this phone's direct sharing listener. */
+data class P2pCredentials(
+    val certPem: String,
+    val keyPem: String,
+    val fingerprint: String,
+)
+
+/** Everything needed to reach another phone directly, from the computer. */
+data class P2pIntro(
+    val host: String,
+    val port: Int,
+    val fingerprint: String,
+    val token: String,
+)
+
+/** Who a direct-share token was issued to, as the computer tells the receiver. */
+data class P2pIdentity(
+    val from: String,
+    val fromName: String,
 )
 
 data class NotifyAction(
@@ -172,6 +197,8 @@ data class RemoteSnapshot(
     val devices: List<DeviceChoice> = emptyList(),
     /** This phone's own id on the computer. */
     val deviceId: String = "",
+    /** Set while the computer is asking this phone to ring. */
+    val ringId: String = "",
 )
 
 /** Any failure that should send the user back to pairing. */
@@ -263,6 +290,7 @@ class RemoteClient(private val pairing: Pairing) {
                         id = id,
                         name = entry.optString("name", "Phone").ifBlank { "Phone" },
                         online = entry.optBoolean("online", false),
+                        p2p = entry.optBoolean("p2p", false),
                     )
                 )
             }
@@ -282,6 +310,7 @@ class RemoteClient(private val pairing: Pairing) {
             mirrorBitrate = root.optJSONObject("mirror")?.optInt("bitrate", 0) ?: 0,
             devices = devices,
             deviceId = root.optString("deviceId", ""),
+            ringId = root.optJSONObject("ring")?.optString("id", "").orEmpty(),
         )
     }
 
@@ -328,11 +357,14 @@ class RemoteClient(private val pairing: Pairing) {
         mime: String,
         length: Long,
         device: String = "",
+        path: String = "",
         open: () -> java.io.InputStream,
     ) {
         val encoded = java.net.URLEncoder.encode(name, java.nio.charset.StandardCharsets.UTF_8)
-        val box = if (device.isEmpty()) ""
-        else "&device=" + java.net.URLEncoder.encode(device, java.nio.charset.StandardCharsets.UTF_8)
+        val box = (if (device.isEmpty()) ""
+        else "&device=" + java.net.URLEncoder.encode(device, java.nio.charset.StandardCharsets.UTF_8)) +
+            (if (path.isEmpty()) ""
+            else "&path=" + java.net.URLEncoder.encode(path, java.nio.charset.StandardCharsets.UTF_8))
         val body = object : RequestBody() {
             override fun contentType() = mime.toMediaType()
             override fun contentLength() = length
@@ -440,6 +472,72 @@ class RemoteClient(private val pairing: Pairing) {
 
     fun muteNotifications(muted: Boolean) {
         post("/api/notify/mute", JSONObject().put("muted", muted).toString())
+    }
+
+    /** Reports this phone's battery so the bar can show it. */
+    fun reportStatus(battery: Int, charging: Boolean) {
+        post(
+            "/api/device/status",
+            JSONObject().put("battery", battery).put("charging", charging).toString(),
+        )
+    }
+
+    /** Tells the computer the ring was heard and stopped. */
+    fun stopRing(id: String) {
+        post("/api/ring/stop", JSONObject().put("id", id).toString())
+    }
+
+    /** Fetches the certificate/key for this phone's direct-sharing listener. */
+    fun p2pCredentials(): P2pCredentials {
+        val root = JSONObject(postJson("/api/p2p/credentials", "{}"))
+        return P2pCredentials(
+            certPem = root.optString("certPem", ""),
+            keyPem = root.optString("keyPem", ""),
+            fingerprint = root.optString("fingerprint", ""),
+        )
+    }
+
+    /** Tells the computer which port the direct-sharing listener is on. */
+    fun p2pRegister(port: Int) {
+        post("/api/p2p/register", JSONObject().put("port", port).toString())
+    }
+
+    /** Asks the computer for another phone's address, pin and access token. */
+    fun p2pIntro(to: String): P2pIntro {
+        val encoded = java.net.URLEncoder.encode(to, java.nio.charset.StandardCharsets.UTF_8)
+        val root = JSONObject(get("/api/p2p/intro?to=$encoded"))
+        return P2pIntro(
+            host = root.optString("host", ""),
+            port = root.optInt("port", 0),
+            fingerprint = root.optString("fingerprint", ""),
+            token = root.optString("token", ""),
+        )
+    }
+
+    /** Asks the computer whether a direct-share token is meant for this phone. */
+    fun p2pVerify(token: String): P2pIdentity {
+        val root = JSONObject(
+            postJson("/api/p2p/verify", JSONObject().put("token", token).toString())
+        )
+        return P2pIdentity(
+            from = root.optString("from", ""),
+            fromName = root.optString("fromName", "Phone").ifBlank { "Phone" },
+        )
+    }
+
+    private fun postJson(path: String, json: String): String {
+        val request = Request.Builder()
+            .url(pairing.baseUrl + path)
+            .header("X-Token", pairing.token)
+            .post(json.toRequestBody(JSON))
+            .build()
+        execute(request).use { response ->
+            when {
+                response.code == 401 -> throw PairingExpiredException("Pairing expired")
+                !response.isSuccessful -> throw IllegalStateException("HTTP ${response.code}")
+            }
+            return response.body.string()
+        }
     }
 
     fun pushNotifications(items: List<PhoneNotification>) {

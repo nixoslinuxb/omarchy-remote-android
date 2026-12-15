@@ -11,6 +11,7 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
+    <uses-permission android:name="android.permission.USE_VIBRATE" />
 
     <uses-feature
         android:name="android.hardware.camera"
@@ -60,6 +61,12 @@
             android:name=".MirrorService"
             android:exported="false"
             android:foregroundServiceType="mediaProjection|camera" />
+
+        <!-- Rings and vibrates when the computer asks to find this phone. -->
+        <service
+            android:name=".RingService"
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback" />
 
         <!-- Types the computer's taps and keys on this phone. The user enables
              it in Settings; without it the mirror is view-only. -->

@@ -122,12 +122,32 @@ private fun App(
     // Saved, so picking files in another app and coming back still knows the
     // destination even if the activity was recreated in between.
     var uploadTarget by rememberSaveable { mutableStateOf("") }
+    var uploadDirect by rememberSaveable { mutableStateOf(false) }
     val filePicker = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenMultipleDocuments()
     ) { uris: List<Uri> ->
         val target = uploadTarget
+        val direct = uploadDirect
         uploadTarget = ""
-        if (uris.isNotEmpty()) viewModel.uploadFiles(uris, target)
+        uploadDirect = false
+        if (uris.isNotEmpty()) viewModel.uploadFiles(uris, target, direct)
+    }
+
+    // Destination for the folder batch; kept until the batch is sent so
+    // "Add another folder" uses the same target.
+    var folderTarget by rememberSaveable { mutableStateOf("") }
+    var folderDirect by rememberSaveable { mutableStateOf(false) }
+    val folderPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocumentTree()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(
+                    uri, Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            }
+            viewModel.addPendingFolder(uri, folderTarget, folderDirect)
+        }
     }
 
     // Trade the QR key for this phone's own token, then attach.
@@ -451,16 +471,26 @@ private fun App(
         onVolumeDown = { viewModel.volume("down") },
         onMute = { viewModel.volume("mute") },
         onVolumeSet = { viewModel.volume("set", it) },
-        onPaste = { target ->
+        onPaste = { target, direct ->
             val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
             val text = clipboard?.primaryClip?.takeIf { it.itemCount > 0 }
                 ?.getItemAt(0)?.coerceToText(context)?.toString()
-            viewModel.sendClipboard(text ?: "", target)
+            viewModel.sendClipboard(text ?: "", target, direct)
         },
-        onUpload = { target ->
+        onUpload = { target, direct ->
             uploadTarget = target
+            uploadDirect = direct
             filePicker.launch(arrayOf("*/*"))
         },
+        onFolders = { target, direct ->
+            folderTarget = target
+            folderDirect = direct
+            folderPicker.launch(null)
+        },
+        onAddFolder = { folderPicker.launch(null) },
+        onSendFolders = { viewModel.sendPendingFolders() },
+        onCancelFolders = { viewModel.cancelPendingFolders() },
+        onRemoveFolder = { id -> viewModel.removePendingFolder(id) },
         onOpenMouse = { showMouse = true },
         onEnableMirrorControl = {
             runCatching {

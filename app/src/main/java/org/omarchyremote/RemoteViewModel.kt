@@ -31,6 +31,13 @@ private sealed interface TypedEvent {
     data class Chord(val mods: List<String>, val key: String) : TypedEvent
 }
 
+/** A folder the user picked to send; kept until the batch is sent or cancelled. */
+data class PendingFolder(
+    val id: String,
+    val name: String,
+    val treeUri: String,
+)
+
 data class RemoteUiState(
     val connected: Boolean = false,
     val pairingExpired: Boolean = false,
@@ -64,6 +71,12 @@ data class RemoteUiState(
     val devices: List<DeviceChoice> = emptyList(),
     /** This phone's own id on the computer. */
     val deviceId: String = "",
+    /** Folders picked for a pending folder send. */
+    val pendingFolders: List<PendingFolder> = emptyList(),
+    /** Destination for the pending folders; empty means the computer. */
+    val folderTarget: String = "",
+    /** True when pending folders go directly to another phone (P2P). */
+    val folderDirect: Boolean = false,
 ) {
     /**
      * Other phones that can receive a share right now. When this is non-empty a
@@ -107,6 +120,12 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
     private var consecutiveFailures = 0
     private var refusedFailures = 0
     private val commandsInFlight = AtomicInteger(0)
+    private var p2pServer: P2pServer? = null
+    private var p2pPort: Int = 0
+    private var p2pJob: Job? = null
+    private var lastRingId: String = ""
+    private var lastBattery: Pair<Int, Boolean>? = null
+    private var pollTicks: Long = 0
 
     /** Pointer traffic is high-frequency and must never queue behind polling. */
     private val pointerScope = kotlinx.coroutines.CoroutineScope(
@@ -120,12 +139,42 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
         lastClipboardId = 0
         consecutiveFailures = 0
         refusedFailures = 0
+        lastRingId = ""
+        lastBattery = null
+        pollTicks = 0
         outboxInFlight.clear()
         _state.value = RemoteUiState()
         pointerEvents = Channel(Channel.UNLIMITED)
         typingEvents = Channel(Channel.UNLIMITED)
         startConsumers()
+        startP2p(pairing)
+        p2pJob = viewModelScope.launch {
+            P2pInbox.events.collect { message -> showNotice(message) }
+        }
         startPolling()
+    }
+
+    /** Starts this phone's direct-sharing listener and tells the computer. */
+    private fun startP2p(pairing: Pairing) {
+        val active = client ?: return
+        val app = getApplication<Application>()
+        viewModelScope.launch {
+            val started = withContext(Dispatchers.IO) {
+                runCatching {
+                    val credentials = active.p2pCredentials()
+                    val server = P2pServer(app) { token -> active.p2pVerify(token) }
+                    val port = server.start(credentials)
+                    p2pServer?.stop()
+                    p2pServer = server
+                    p2pPort = port
+                    active.p2pRegister(port)
+                    port
+                }
+            }
+            started.onFailure { error ->
+                android.util.Log.w("RemoteViewModel", "direct sharing unavailable: ${error.message}")
+            }
+        }
     }
 
     fun detach() {
@@ -139,6 +188,14 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
         artworkJob = null
         noticeJob?.cancel()
         noticeJob = null
+        p2pJob?.cancel()
+        p2pJob = null
+        p2pServer?.stop()
+        p2pServer = null
+        p2pPort = 0
+        P2pInbox.clear()
+        lastRingId = ""
+        lastBattery = null
         pointerEvents.close()
         typingEvents.close()
         client?.close()
@@ -227,6 +284,7 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
         result.onSuccess { snapshot ->
             consecutiveFailures = 0
             refusedFailures = 0
+            pollTicks++
             _state.update {
                 it.copy(
                     connected = true,
@@ -261,6 +319,11 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
             syncPendingClipboards(active)
             syncOutbox(active)
             applyNotifyActions(active)
+            reportBattery(active)
+            syncRing(snapshot.ringId)
+            if (p2pPort > 0 && pollTicks % 5 == 0L) {
+                withContext(Dispatchers.IO) { runCatching { active.p2pRegister(p2pPort) } }
+            }
         }.onFailure { error ->
             if (error is PairingExpiredException) {
                 _state.update { it.copy(pairingExpired = true, connected = false) }
@@ -345,21 +408,40 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
         return " to $name"
     }
 
-    fun sendClipboard(text: String, target: String = "") {
+    fun sendClipboard(text: String, target: String = "", direct: Boolean = false) {
         if (text.isBlank()) {
             showNotice("Clipboard is empty")
             return
         }
         val active = client ?: return
         viewModelScope.launch {
+            var directUsed = false
+            var fellBack = false
             val result = withContext(Dispatchers.IO) {
-                runCatching { active.clipboard(text, target) }
+                runCatching {
+                    if (direct && target.isNotEmpty()) {
+                        val sent = runCatching {
+                            P2pClient.sendClipboard(active.p2pIntro(target), text)
+                        }.isSuccess
+                        if (sent) {
+                            directUsed = true
+                        } else {
+                            fellBack = true
+                        }
+                    }
+                    if (!directUsed) active.clipboard(text, target)
+                }
             }
             result.onSuccess {
                 // Sharing with another phone goes through the recipient's
                 // consent: it only reaches their clipboard once accepted.
-                val waiting = if (target.isNotEmpty()) " — waiting for approval" else ""
-                showNotice("Clipboard sent" + targetSuffix(target) + waiting)
+                val note = when {
+                    directUsed -> " directly"
+                    target.isNotEmpty() -> " — waiting for approval"
+                    else -> ""
+                }
+                val fallback = if (fellBack) " (direct failed, sent via computer)" else ""
+                showNotice("Clipboard sent" + targetSuffix(target) + note + fallback)
             }.onFailure { handleFailure(it) }
         }
     }
@@ -375,12 +457,16 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
         _state.update { state ->
             state.copy(pendingClipboards = state.pendingClipboards.filterNot { it.id == item.id })
         }
-        showNotice("Clipboard from " + item.fromName + " pasted")
-        viewModelScope.launch {
-            withContext(Dispatchers.IO) {
-                runCatching { active.resolvePendingClipboard(item.id, accept = true) }
+        if (item.local) {
+            P2pInbox.take(item.id)
+        } else {
+            viewModelScope.launch {
+                withContext(Dispatchers.IO) {
+                    runCatching { active.resolvePendingClipboard(item.id, accept = true) }
+                }
             }
         }
+        showNotice("Clipboard from " + item.fromName + " pasted")
     }
 
     /** Declines an offered clipboard; this phone's clipboard is not touched. */
@@ -389,21 +475,27 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
         _state.update { state ->
             state.copy(pendingClipboards = state.pendingClipboards.filterNot { it.id == item.id })
         }
-        viewModelScope.launch {
-            withContext(Dispatchers.IO) {
-                runCatching { active.resolvePendingClipboard(item.id, accept = false) }
+        if (item.local) {
+            P2pInbox.decline(item.id)
+        } else {
+            viewModelScope.launch {
+                withContext(Dispatchers.IO) {
+                    runCatching { active.resolvePendingClipboard(item.id, accept = false) }
+                }
             }
         }
     }
 
     /** Polls the offers other phones are holding for this phone. */
     private suspend fun syncPendingClipboards(active: RemoteClient) {
-        val offers = withContext(Dispatchers.IO) {
+        val remote = withContext(Dispatchers.IO) {
             runCatching { active.pendingClipboards() }.getOrNull()
-        } ?: return
+        }
+        val local = P2pInbox.offers.value
         _state.update { state ->
-            if (state.pendingClipboards == offers) state
-            else state.copy(pendingClipboards = offers)
+            val merged = (remote ?: state.pendingClipboards.filterNot { it.local }) + local
+            if (state.pendingClipboards == merged) state
+            else state.copy(pendingClipboards = merged)
         }
     }
 
@@ -416,11 +508,11 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
      * one at a time keeps the order the files were picked and never splits the
      * connection between two large transfers.
      */
-    fun uploadFiles(uris: List<android.net.Uri>, target: String = "") {
+    fun uploadFiles(uris: List<android.net.Uri>, target: String = "", direct: Boolean = false) {
         if (uris.isEmpty()) return
         val active = client ?: return
         val resolver = getApplication<Application>().contentResolver
-        val destination = targetSuffix(target)
+        val destination = targetSuffix(target) + (if (direct && target.isNotEmpty()) " directly" else "")
         viewModelScope.launch {
             showNotice(
                 if (uris.size == 1) "Sending ${displayName(resolver, uris[0])}$destination…"
@@ -432,25 +524,7 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
                 val name = displayName(resolver, uri)
                 val mime = resolver.getType(uri) ?: "application/octet-stream"
                 val result = withContext(Dispatchers.IO) {
-                    runCatching {
-                        // The server needs a length, so an unknown size is resolved by
-                        // staging the content in the cache once and streaming from there.
-                        var length = resolver.openAssetFileDescriptor(uri, "r")?.use { it.length } ?: -1L
-                        if (length <= 0) {
-                            length = querySize(resolver, uri)
-                        }
-                        val staged = if (length <= 0) stage(resolver, uri) else null
-                        try {
-                            val size = staged?.length() ?: length
-                            active.upload(name, mime, size, target) {
-                                if (staged != null) staged.inputStream()
-                                else resolver.openInputStream(uri) ?: error("Cannot read file")
-                            }
-                        } finally {
-                            staged?.delete()
-                        }
-                        name
-                    }
+                    uploadOne(active, resolver, uri, name, mime, target, direct, path = "")
                 }
                 if (result.isFailure) {
                     // A failed upload (lost connection, expired pairing) would
@@ -472,6 +546,220 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
                 sent == 0 -> handleFailure(error)
                 else -> showNotice("Sent $sent of ${uris.size}: ${error.message ?: "failed"}")
             }
+        }
+    }
+
+    /**
+     * Uploads one file through the computer, or directly to another phone when
+     * asked and available. A direct failure falls back to the relay so the
+     * file is not lost, and `path` keeps a folder structure on the receiver.
+     */
+    private fun uploadOne(
+        active: RemoteClient,
+        resolver: android.content.ContentResolver,
+        uri: android.net.Uri,
+        name: String,
+        mime: String,
+        target: String,
+        direct: Boolean,
+        path: String,
+    ): Result<Unit> = runCatching {
+        // The server needs a length, so an unknown size is resolved by staging
+        // the content in the cache once and streaming from there.
+        var length = resolver.openAssetFileDescriptor(uri, "r")?.use { it.length } ?: -1L
+        if (length <= 0) length = querySize(resolver, uri)
+        val staged = if (length <= 0) stage(resolver, uri) else null
+        try {
+            val size = staged?.length() ?: length
+            val open: () -> java.io.InputStream = {
+                if (staged != null) staged.inputStream()
+                else resolver.openInputStream(uri) ?: error("Cannot read file")
+            }
+            var sentDirect = false
+            if (direct && target.isNotEmpty()) {
+                sentDirect = runCatching {
+                    P2pClient.sendFile(active.p2pIntro(target), name, mime, size, path, open)
+                }.isSuccess
+            }
+            if (!sentDirect) active.upload(name, mime, size, target, path, open)
+        } finally {
+            staged?.delete()
+        }
+    }
+
+    // --- folders ----------------------------------------------------------
+
+    /** Adds a folder tree to the pending folder batch. */
+    fun addPendingFolder(treeUri: android.net.Uri, target: String, direct: Boolean) {
+        val app = getApplication<Application>()
+        viewModelScope.launch {
+            val name = withContext(Dispatchers.IO) { treeRootName(app.contentResolver, treeUri) }
+            _state.update { state ->
+                val folder = PendingFolder(
+                    id = java.util.UUID.randomUUID().toString(),
+                    name = name,
+                    treeUri = treeUri.toString(),
+                )
+                state.copy(
+                    pendingFolders = state.pendingFolders + folder,
+                    folderTarget = target,
+                    folderDirect = direct,
+                )
+            }
+        }
+    }
+
+    fun removePendingFolder(id: String) {
+        _state.update { state ->
+            val left = state.pendingFolders.filterNot { it.id == id }
+            state.copy(pendingFolders = left)
+        }
+    }
+
+    fun cancelPendingFolders() {
+        _state.update { it.copy(pendingFolders = emptyList(), folderTarget = "", folderDirect = false) }
+    }
+
+    private fun treeRootName(resolver: android.content.ContentResolver, treeUri: android.net.Uri): String {
+        return runCatching {
+            val docId = android.provider.DocumentsContract.getTreeDocumentId(treeUri)
+            val docUri = android.provider.DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
+            resolver.query(
+                docUri,
+                arrayOf(android.provider.DocumentsContract.Document.COLUMN_DISPLAY_NAME),
+                null, null, null,
+            )?.use { cursor ->
+                if (cursor.moveToFirst()) cursor.getString(0) else null
+            }
+        }.getOrNull()?.takeIf { it.isNotBlank() } ?: "Folder"
+    }
+
+    private data class TreeEntry(
+        val uri: android.net.Uri,
+        val name: String,
+        val mime: String,
+        val size: Long,
+        val path: String,
+    )
+
+    /** Walks a picked folder tree, preserving relative paths below its name. */
+    private fun walkTree(
+        resolver: android.content.ContentResolver,
+        treeUri: android.net.Uri,
+        rootName: String,
+    ): List<TreeEntry> {
+        val out = ArrayList<TreeEntry>()
+        val authorityUri = treeUri
+        fun walk(documentId: String, relative: String, depth: Int) {
+            if (depth > 32) return
+            val childrenUri = android.provider.DocumentsContract
+                .buildChildDocumentsUriUsingTree(authorityUri, documentId)
+            val projection = arrayOf(
+                android.provider.DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                android.provider.DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                android.provider.DocumentsContract.Document.COLUMN_MIME_TYPE,
+                android.provider.DocumentsContract.Document.COLUMN_SIZE,
+            )
+            runCatching {
+                resolver.query(childrenUri, projection, null, null, null)?.use { cursor ->
+                    while (cursor.moveToNext()) {
+                        val id = cursor.getString(0) ?: continue
+                        val name = cursor.getString(1) ?: continue
+                        if (name.startsWith(".")) continue
+                        val mime = cursor.getString(2) ?: "application/octet-stream"
+                        val size = if (cursor.isNull(3)) -1L else cursor.getLong(3)
+                        val childRel = if (relative.isEmpty()) name else "$relative/$name"
+                        if (mime == android.provider.DocumentsContract.Document.MIME_TYPE_DIR) {
+                            walk(id, childRel, depth + 1)
+                        } else {
+                            val uri = android.provider.DocumentsContract
+                                .buildDocumentUriUsingTree(authorityUri, id)
+                            out.add(TreeEntry(uri, name, mime, size, "$rootName/$childRel"))
+                        }
+                    }
+                }
+            }
+        }
+        val rootId = android.provider.DocumentsContract.getTreeDocumentId(treeUri)
+        walk(rootId, "", 0)
+        return out
+    }
+
+    /** Sends every file in every pending folder, keeping folder structure. */
+    fun sendPendingFolders() {
+        val active = client ?: return
+        val current = _state.value
+        val folders = current.pendingFolders
+        if (folders.isEmpty()) return
+        val target = current.folderTarget
+        val direct = current.folderDirect
+        val app = getApplication<Application>()
+        val resolver = app.contentResolver
+        val destination = targetSuffix(target) + (if (direct && target.isNotEmpty()) " directly" else "")
+        viewModelScope.launch {
+            showNotice("Preparing folders$destination…")
+            val entries = withContext(Dispatchers.IO) {
+                folders.flatMap { folder ->
+                    val uri = android.net.Uri.parse(folder.treeUri)
+                    walkTree(resolver, uri, folder.name)
+                }
+            }
+            if (entries.isEmpty()) {
+                showNotice("The selected folders are empty")
+                cancelPendingFolders()
+                return@launch
+            }
+            var sent = 0
+            var failure: Throwable? = null
+            for (entry in entries) {
+                val result = withContext(Dispatchers.IO) {
+                    uploadOne(active, resolver, entry.uri, entry.name, entry.mime,
+                        target, direct, path = entry.path.substringBeforeLast('/'))
+                }
+                if (result.isFailure) {
+                    failure = result.exceptionOrNull()
+                    break
+                }
+                sent++
+                if (sent % 5 == 0 && sent < entries.size) showNotice("Sent $sent of ${entries.size} files…")
+            }
+            val error = failure
+            when {
+                error == null -> {
+                    showNotice("Sent $sent files from ${folders.size} folder"
+                        + (if (folders.size == 1) "" else "s") + destination)
+                    cancelPendingFolders()
+                }
+                error is PairingExpiredException -> handleFailure(error)
+                else -> showNotice("Sent $sent of ${entries.size}: ${error.message ?: "failed"}")
+            }
+        }
+    }
+
+    /** Reports battery every few polls and whenever it or charging changes. */
+    private suspend fun reportBattery(active: RemoteClient) {
+        val force = lastBattery == null || pollTicks % 10 == 0L
+        if (!force) return
+        val app = getApplication<Application>()
+        val manager = app.getSystemService(android.os.BatteryManager::class.java) ?: return
+        val level = manager.getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY)
+        if (level !in 0..100) return
+        val charging = manager.isCharging
+        val pair = level to charging
+        if (pair == lastBattery) return
+        lastBattery = pair
+        withContext(Dispatchers.IO) { runCatching { active.reportStatus(level, charging) } }
+    }
+
+    /** Starts ringing when the computer asks, once per ring id. */
+    private fun syncRing(ringId: String) {
+        if (ringId.isNotEmpty()) {
+            if (ringId != lastRingId) {
+                lastRingId = ringId
+                RingService.start(getApplication(), ringId)
+            }
+        } else {
+            lastRingId = ""
         }
     }
 
@@ -505,7 +793,9 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
             viewModelScope.launch(Dispatchers.IO) {
                 try {
                     runCatching {
-                        saveToDownloads(context, item) { sink -> active.downloadOutbox(item, sink) }
+                        active.downloadOutbox(item) { input, _ ->
+                            DownloadsSaver.save(context, item.name, input)
+                        }
                         item.name
                     }.onSuccess { name ->
                         // The file is on disk now, so tell the user even if the
@@ -528,37 +818,6 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
             }
         }
     }
-
-    private fun saveToDownloads(
-        context: Application,
-        item: OutboxItem,
-        fetch: (sink: (java.io.InputStream, Long) -> Unit) -> Unit,
-    ) {
-        val resolver = context.contentResolver
-        val values = android.content.ContentValues().apply {
-            put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, item.name)
-            put(android.provider.MediaStore.MediaColumns.MIME_TYPE, mimeFor(item.name))
-            put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH,
-                android.os.Environment.DIRECTORY_DOWNLOADS + "/OmarchyRemote")
-            put(android.provider.MediaStore.MediaColumns.IS_PENDING, 1)
-        }
-        val uri = resolver.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
-            ?: error("Cannot create file")
-        try {
-            fetch { input, _ ->
-                resolver.openOutputStream(uri)?.use { output ->
-                    input.copyTo(output, 65536)
-                } ?: error("Cannot open output")
-            }
-            values.clear()
-            values.put(android.provider.MediaStore.MediaColumns.IS_PENDING, 0)
-            resolver.update(uri, values, null, null)
-        } catch (error: Throwable) {
-            resolver.delete(uri, null, null)
-            throw error
-        }
-    }
-
 
     private fun displayName(resolver: android.content.ContentResolver, uri: android.net.Uri): String {
         return try {

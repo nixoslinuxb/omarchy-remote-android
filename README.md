@@ -94,6 +94,24 @@ trackpad with the phone keyboard open.
 - **Receive files from another phone**: files another phone shares arrive in
   `Downloads/OmarchyRemote/` with the same received notification. Phone-to-phone
   transfers are capped (1 GiB per file, 2 GiB / 200 files queued per phone)
+- **Send folders**: the folder button opens the system folder picker; a folder
+  can be added several times before sending, so multiple folders go in one
+  batch. The folder tree is kept on the computer (`~/Documents/omarchy-remote/
+  <folder>/...`) and on another phone (`Downloads/OmarchyRemote/<folder>/...`).
+  Received folder files from the computer keep the same structure.
+- **Direct phone-to-phone (P2P)**: when another phone shows the bolt on its row
+  in the send sheet, clipboard, files and folders go straight to that phone over
+  a pinned TLS listener on the phone itself instead of through the computer.
+  The computer only introduces the two phones; if the direct path fails the
+  share falls back to the computer relay. Clipboard shares still wait for the
+  receiver's accept card.
+- **Battery and Find phone**: the phone reports its battery so the computer's
+  bar can show it, and rings / vibrates for up to a minute when the computer
+  (bar bell button or `omarchy-remote ring`) asks to find it, with a Stop action
+  in the notification.
+- **Folder structure when receiving from the computer**: files queued from a
+  folder on the computer arrive under their folder path in
+  `Downloads/OmarchyRemote/`
 - **Send files or photos**: pick one or several at once; each lands in
   `~/Documents/omarchy-remote/`, sent one after another with a "Sent n of m"
   counter. With another phone connected, the same device sheet asks whether the

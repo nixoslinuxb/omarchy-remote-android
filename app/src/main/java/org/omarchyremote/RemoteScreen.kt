@@ -65,8 +65,13 @@ fun RemoteScreen(
     onVolumeDown: () -> Unit,
     onMute: () -> Unit,
     onVolumeSet: (Int) -> Unit,
-    onPaste: (String) -> Unit,
-    onUpload: (String) -> Unit,
+    onPaste: (String, Boolean) -> Unit,
+    onUpload: (String, Boolean) -> Unit,
+    onFolders: (String, Boolean) -> Unit,
+    onAddFolder: () -> Unit,
+    onSendFolders: () -> Unit,
+    onCancelFolders: () -> Unit,
+    onRemoveFolder: (String) -> Unit,
     onOpenMouse: () -> Unit,
     onEnableMirrorControl: () -> Unit,
     onSelectPlayer: (String) -> Unit,
@@ -209,6 +214,100 @@ fun RemoteScreen(
                         size = 38.dp,
                         iconSize = 16.dp,
                     )
+                }
+            }
+
+            // --- Folders waiting to be sent -------------------------------------
+            if (state.pendingFolders.isNotEmpty()) {
+                val targetName = state.folderTarget.let { id ->
+                    if (id.isEmpty()) "This computer"
+                    else state.devices.firstOrNull { it.id == id }?.name ?: "phone"
+                } + (if (state.folderDirect && state.folderTarget.isNotEmpty()) " directly" else "")
+                Spacer(Modifier.height(10.dp))
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .glassPanel(RoundedCornerShape(20.dp))
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                "Folders to send",
+                                color = OmarchyForeground,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Text(
+                                "To $targetName · ${state.pendingFolders.size} folder"
+                                    + (if (state.pendingFolders.size == 1) "" else "s"),
+                                color = OmarchyMuted,
+                                fontSize = 11.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    state.pendingFolders.forEach { folder ->
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(vertical = 3.dp),
+                        ) {
+                            AssetIcon(
+                                name = "folder",
+                                tint = OmarchyForeground,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                folder.name,
+                                color = OmarchyForeground,
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            GlassIconButton(
+                                icon = "close",
+                                contentDescription = "Remove folder ${folder.name}",
+                                onClick = { onRemoveFolder(folder.id) },
+                                size = 30.dp,
+                                iconSize = 12.dp,
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        GlassIconButton(
+                            icon = "folder-plus",
+                            contentDescription = "Add another folder",
+                            onClick = onAddFolder,
+                            size = 42.dp,
+                            iconSize = 18.dp,
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        GlassIconButton(
+                            icon = "close",
+                            contentDescription = "Cancel sending folders",
+                            onClick = onCancelFolders,
+                            size = 42.dp,
+                            iconSize = 18.dp,
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        GlassIconButton(
+                            icon = "check",
+                            contentDescription = "Send folders",
+                            onClick = onSendFolders,
+                            size = 42.dp,
+                            iconSize = 18.dp,
+                            emphasised = true,
+                        )
+                    }
                 }
             }
 
@@ -442,28 +541,38 @@ fun RemoteScreen(
                     icon = "mouse",
                     contentDescription = "Mouse and trackpad",
                     onClick = onOpenMouse,
-                    size = 50.dp,
-                    iconSize = 20.dp,
+                    size = 46.dp,
+                    iconSize = 19.dp,
                 )
-                Spacer(Modifier.width(14.dp))
+                Spacer(Modifier.width(10.dp))
                 GlassIconButton(
                     icon = "clipboard",
                     contentDescription = "Send clipboard to computer or another phone",
                     onClick = {
-                        if (otherDevices.isEmpty()) onPaste("") else sendPicker = "clipboard"
+                        if (otherDevices.isEmpty()) onPaste("", false) else sendPicker = "clipboard"
                     },
-                    size = 50.dp,
-                    iconSize = 20.dp,
+                    size = 46.dp,
+                    iconSize = 19.dp,
                 )
-                Spacer(Modifier.width(14.dp))
+                Spacer(Modifier.width(10.dp))
                 GlassIconButton(
                     icon = "upload",
                     contentDescription = "Send files or photos to computer or another phone",
                     onClick = {
-                        if (otherDevices.isEmpty()) onUpload("") else sendPicker = "files"
+                        if (otherDevices.isEmpty()) onUpload("", false) else sendPicker = "files"
                     },
-                    size = 50.dp,
-                    iconSize = 20.dp,
+                    size = 46.dp,
+                    iconSize = 19.dp,
+                )
+                Spacer(Modifier.width(10.dp))
+                GlassIconButton(
+                    icon = "folder",
+                    contentDescription = "Send folders to computer or another phone",
+                    onClick = {
+                        if (otherDevices.isEmpty()) onFolders("", false) else sendPicker = "folders"
+                    },
+                    size = 46.dp,
+                    iconSize = 19.dp,
                 )
             }
 
@@ -510,11 +619,15 @@ fun RemoteScreen(
         // Destination sheet for clipboard / file sharing when several phones
         // are connected. The computer is always a choice; every other online
         // phone is one too, and the computer relays to it.
-        if (sendPicker != "") {
+        if (sendPicker != "" && state.pendingFolders.isEmpty()) {
             val action = sendPicker
-            fun choose(target: String) {
+            fun choose(target: String, direct: Boolean = false) {
                 sendPicker = ""
-                if (action == "clipboard") onPaste(target) else onUpload(target)
+                when (action) {
+                    "clipboard" -> onPaste(target, direct)
+                    "folders" -> onFolders(target, direct)
+                    else -> onUpload(target, direct)
+                }
             }
             Box(
                 modifier = Modifier
@@ -532,7 +645,11 @@ fun RemoteScreen(
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        text = if (action == "clipboard") "Send clipboard to" else "Send files to",
+                        text = when (action) {
+                            "clipboard" -> "Send clipboard to"
+                            "folders" -> "Send folders to"
+                            else -> "Send files to"
+                        },
                         color = OmarchyForeground,
                         fontSize = 14.sp,
                         fontWeight = FontWeight.SemiBold,
@@ -549,17 +666,22 @@ fun RemoteScreen(
                 Spacer(Modifier.height(10.dp))
                 SendTargetRow(
                     name = "This computer",
-                    detail = if (action == "clipboard")
-                        "Copy to ${pairing.host}'s clipboard"
-                    else "Save to Documents on ${pairing.host}",
+                    detail = when (action) {
+                        "clipboard" -> "Copy to ${pairing.host}'s clipboard"
+                        "folders" -> "Save to Documents on ${pairing.host}"
+                        else -> "Save to Documents on ${pairing.host}"
+                    },
                     onClick = { choose("") },
                 )
                 otherDevices.forEach { device ->
                     Spacer(Modifier.height(6.dp))
                     SendTargetRow(
                         name = device.name,
-                        detail = "Send to this phone",
+                        detail = if (device.p2p) "Via computer · or direct with bolt"
+                                 else "Send to this phone",
                         onClick = { choose(device.id) },
+                        directAvailable = device.p2p,
+                        onDirect = { choose(device.id, true) },
                     )
                 }
             }
@@ -568,7 +690,13 @@ fun RemoteScreen(
 }
 
 @Composable
-private fun SendTargetRow(name: String, detail: String, onClick: () -> Unit) {
+private fun SendTargetRow(
+    name: String,
+    detail: String,
+    onClick: () -> Unit,
+    directAvailable: Boolean = false,
+    onDirect: (() -> Unit)? = null,
+) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -592,6 +720,17 @@ private fun SendTargetRow(name: String, detail: String, onClick: () -> Unit) {
                 fontSize = 11.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
+            )
+        }
+        if (directAvailable && onDirect != null) {
+            Spacer(Modifier.width(8.dp))
+            GlassIconButton(
+                icon = "bolt",
+                contentDescription = "Send directly to $name (P2P)",
+                onClick = onDirect,
+                size = 38.dp,
+                iconSize = 17.dp,
+                emphasised = true,
             )
         }
     }

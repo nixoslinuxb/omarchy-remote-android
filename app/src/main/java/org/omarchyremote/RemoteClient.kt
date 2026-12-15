@@ -661,12 +661,19 @@ class RemoteClient(private val pairing: Pairing) {
             request: PairingRequest,
             deviceId: String,
             deviceName: String,
+            /** This phone's token from a previous pairing with the same computer. */
+            proofToken: String? = null,
         ): Pairing {
             val client = pinnedClient(request.fingerprint)
             val body = JSONObject()
                 .put("key", request.key)
                 .put("id", deviceId)
                 .put("name", deviceName)
+                // The computer hands an existing id's token back only to a
+                // caller that already holds it. Re-pairing with the same
+                // computer therefore keeps this phone's identity, while a phone
+                // that merely guesses an id gets a fresh one of its own.
+                .apply { if (!proofToken.isNullOrBlank()) put("token", proofToken) }
                 .toString()
             val httpRequest = Request.Builder()
                 .url("${request.baseUrl}/api/pair")
@@ -732,6 +739,10 @@ object PairingStore {
     // The identity of this phone survives unpairing: pairing again updates the
     // same device on the computer instead of leaving a duplicate behind.
     private const val IDENTITY = "device"
+    private const val KEY_LAST_HOST = "lastHost"
+    private const val KEY_LAST_PORT = "lastPort"
+    private const val KEY_LAST_FINGERPRINT = "lastFingerprint"
+    private const val KEY_LAST_TOKEN = "lastToken"
 
     fun load(context: Context): Pairing? {
         val prefs = context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
@@ -757,6 +768,32 @@ object PairingStore {
             .putString(KEY_DEVICE_ID, pairing.deviceId)
             .putString(KEY_DEVICE_NAME, pairing.deviceName)
             .apply()
+        // The token outlives an ordinary clear(): when the computer stops and
+        // this phone drops back to the QR screen, scanning again sends the old
+        // token as proof, so the computer recognizes the same device instead of
+        // adding a duplicate one.
+        context.getSharedPreferences(IDENTITY, Context.MODE_PRIVATE).edit()
+            .putString(KEY_LAST_HOST, pairing.host)
+            .putInt(KEY_LAST_PORT, pairing.port)
+            .putString(KEY_LAST_FINGERPRINT, pairing.fingerprint)
+            .putString(KEY_LAST_TOKEN, pairing.token)
+            .apply()
+    }
+
+    /** The last token this phone held for a computer, kept across clear(). */
+    fun previous(context: Context): Pairing? {
+        val prefs = context.getSharedPreferences(IDENTITY, Context.MODE_PRIVATE)
+        val host = prefs.getString(KEY_LAST_HOST, null) ?: return null
+        val token = prefs.getString(KEY_LAST_TOKEN, null) ?: return null
+        val fingerprint = prefs.getString(KEY_LAST_FINGERPRINT, null) ?: return null
+        return Pairing(
+            host = host,
+            port = prefs.getInt(KEY_LAST_PORT, 8765),
+            token = token,
+            fingerprint = fingerprint,
+            deviceId = deviceId(context),
+            deviceName = deviceName(context),
+        )
     }
 
     fun clear(context: Context) {

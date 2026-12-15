@@ -128,10 +128,18 @@ private fun App(
         val request = scanningDone ?: return@LaunchedEffect
         val result = withContext(kotlinx.coroutines.Dispatchers.IO) {
             runCatching {
+                // If this phone already holds a token for this very computer,
+                // present it: that proves the device id is ours and keeps the
+                // same identity instead of appearing as a second phone.
+                val previous = PairingStore.previous(context)
+                val proof = previous
+                    ?.takeIf { it.baseUrl == request.baseUrl && it.fingerprint == request.fingerprint }
+                    ?.token
                 RemoteClient.pair(
                     request,
                     PairingStore.deviceId(context),
                     PairingStore.deviceName(context),
+                    proofToken = proof,
                 )
             }
         }

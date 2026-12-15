@@ -58,7 +58,18 @@ data class RemoteUiState(
     val mirrorActiveSource: String = "",
     /** Control needs the accessibility service, which is off. */
     val mirrorControlOff: Boolean = false,
-)
+    /** Every phone the computer knows about, this one included. */
+    val devices: List<DeviceChoice> = emptyList(),
+    /** This phone's own id on the computer. */
+    val deviceId: String = "",
+) {
+    /**
+     * Other phones that can receive a share right now. When this is non-empty a
+     * tap on clipboard or files has to ask which device it should go to.
+     */
+    val otherOnlineDevices: List<DeviceChoice>
+        get() = devices.filter { it.online && it.id != deviceId }
+}
 
 class RemoteViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -233,6 +244,8 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
                     mirrorActive = MirrorService.streaming,
                     mirrorActiveSource = MirrorService.streamingSource,
                     mirrorControlOff = snapshot.mirrorRequested && !MirrorInput.available(),
+                    devices = snapshot.devices,
+                    deviceId = snapshot.deviceId,
                 )
             }
             // Closing the window on the computer must stop the capture here too,
@@ -321,15 +334,25 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch { withContext(Dispatchers.IO) { runCatching { active.stopMirror() } } }
     }
 
-    fun sendClipboard(text: String) {
+    /** The name of a target phone, for the notices; empty means the computer. */
+    private fun targetSuffix(target: String): String {
+        if (target.isEmpty()) return ""
+        val name = _state.value.devices.firstOrNull { it.id == target }?.name
+            ?.ifBlank { null } ?: "phone"
+        return " to $name"
+    }
+
+    fun sendClipboard(text: String, target: String = "") {
         if (text.isBlank()) {
             showNotice("Clipboard is empty")
             return
         }
         val active = client ?: return
         viewModelScope.launch {
-            val result = withContext(Dispatchers.IO) { runCatching { active.clipboard(text) } }
-            result.onSuccess { showNotice("Clipboard sent") }
+            val result = withContext(Dispatchers.IO) {
+                runCatching { active.clipboard(text, target) }
+            }
+            result.onSuccess { showNotice("Clipboard sent" + targetSuffix(target)) }
                 .onFailure { handleFailure(it) }
         }
     }
@@ -343,14 +366,15 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
      * one at a time keeps the order the files were picked and never splits the
      * connection between two large transfers.
      */
-    fun uploadFiles(uris: List<android.net.Uri>) {
+    fun uploadFiles(uris: List<android.net.Uri>, target: String = "") {
         if (uris.isEmpty()) return
         val active = client ?: return
         val resolver = getApplication<Application>().contentResolver
+        val destination = targetSuffix(target)
         viewModelScope.launch {
             showNotice(
-                if (uris.size == 1) "Sending ${displayName(resolver, uris[0])}…"
-                else "Sending ${uris.size} files…"
+                if (uris.size == 1) "Sending ${displayName(resolver, uris[0])}$destination…"
+                else "Sending ${uris.size} files$destination…"
             )
             var sent = 0
             var failure: Throwable? = null
@@ -368,7 +392,7 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
                         val staged = if (length <= 0) stage(resolver, uri) else null
                         try {
                             val size = staged?.length() ?: length
-                            active.upload(name, mime, size) {
+                            active.upload(name, mime, size, target) {
                                 if (staged != null) staged.inputStream()
                                 else resolver.openInputStream(uri) ?: error("Cannot read file")
                             }
@@ -391,8 +415,8 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
             val error = failure
             when {
                 error == null -> showNotice(
-                    if (uris.size == 1) "Sent ${displayName(resolver, uris[0])}"
-                    else "Sent ${uris.size} files"
+                    if (uris.size == 1) "Sent ${displayName(resolver, uris[0])}$destination"
+                    else "Sent ${uris.size} files$destination"
                 )
                 error is PairingExpiredException -> handleFailure(error)
                 sent == 0 -> handleFailure(error)

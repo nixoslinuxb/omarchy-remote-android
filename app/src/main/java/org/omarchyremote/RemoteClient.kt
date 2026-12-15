@@ -133,6 +133,14 @@ data class PhoneNotification(
     val canRead: Boolean = false,
 )
 
+/** Another phone paired to the same computer, as the computer lists it. */
+data class DeviceChoice(
+    val id: String,
+    val name: String,
+    /** Talking to the computer right now; only these can receive a share. */
+    val online: Boolean,
+)
+
 data class NotifyAction(
     val kind: String,
     val key: String,
@@ -152,6 +160,10 @@ data class RemoteSnapshot(
     val mirrorSource: String = "screen",
     val mirrorFps: Int = 0,
     val mirrorBitrate: Int = 0,
+    /** Paired devices the computer knows about, this phone included. */
+    val devices: List<DeviceChoice> = emptyList(),
+    /** This phone's own id on the computer. */
+    val deviceId: String = "",
 )
 
 /** Any failure that should send the user back to pairing. */
@@ -232,6 +244,22 @@ class RemoteClient(private val pairing: Pairing) {
             }
         }
 
+        val devices = ArrayList<DeviceChoice>()
+        root.optJSONArray("devices")?.let { array ->
+            for (i in 0 until array.length()) {
+                val entry = array.optJSONObject(i) ?: continue
+                val id = entry.optString("id", "")
+                if (id.isEmpty() || id == "local") continue
+                devices.add(
+                    DeviceChoice(
+                        id = id,
+                        name = entry.optString("name", "Phone").ifBlank { "Phone" },
+                        online = entry.optBoolean("online", false),
+                    )
+                )
+            }
+        }
+
         return RemoteSnapshot(
             player = player,
             volume = volumeJson?.optInt("volume", 0) ?: 0,
@@ -244,6 +272,8 @@ class RemoteClient(private val pairing: Pairing) {
             mirrorSource = root.optJSONObject("mirror")?.optString("source", "screen") ?: "screen",
             mirrorFps = root.optJSONObject("mirror")?.optInt("fps", 0) ?: 0,
             mirrorBitrate = root.optJSONObject("mirror")?.optInt("bitrate", 0) ?: 0,
+            devices = devices,
+            deviceId = root.optString("deviceId", ""),
         )
     }
 
@@ -264,17 +294,37 @@ class RemoteClient(private val pairing: Pairing) {
         post("/api/volume", payload.toString())
     }
 
-    /** Sends phone clipboard text to the computer clipboard. */
-    fun clipboard(text: String) {
-        post("/api/clipboard", JSONObject().put("text", text).toString())
+    /**
+     * Sends phone clipboard text to the computer clipboard, or — when [device]
+     * names another paired phone — to that phone's clipboard queue, with the
+     * computer relaying it.
+     */
+    fun clipboard(text: String, device: String = "") {
+        val payload = JSONObject().put("text", text)
+        if (device.isNotEmpty()) payload.put("device", device)
+        post(
+            "/api/clipboard",
+            payload.toString(),
+            notFound = if (device.isNotEmpty()) "That phone is no longer paired" else null,
+        )
     }
 
     /**
      * Streams a file to the computer without loading it into memory, so there is
-     * no practical size limit; it lands in ~/Documents/omarchy-remote/.
+     * no practical size limit; it lands in ~/Documents/omarchy-remote/. When
+     * [device] names another paired phone, the computer queues it in that
+     * phone's outbox instead and it arrives in the recipient's Downloads.
      */
-    fun upload(name: String, mime: String, length: Long, open: () -> java.io.InputStream) {
+    fun upload(
+        name: String,
+        mime: String,
+        length: Long,
+        device: String = "",
+        open: () -> java.io.InputStream,
+    ) {
         val encoded = java.net.URLEncoder.encode(name, java.nio.charset.StandardCharsets.UTF_8)
+        val box = if (device.isEmpty()) ""
+        else "&device=" + java.net.URLEncoder.encode(device, java.nio.charset.StandardCharsets.UTF_8)
         val body = object : RequestBody() {
             override fun contentType() = mime.toMediaType()
             override fun contentLength() = length
@@ -283,13 +333,15 @@ class RemoteClient(private val pairing: Pairing) {
             }
         }
         val request = Request.Builder()
-            .url("${pairing.baseUrl}/api/upload?name=$encoded")
+            .url("${pairing.baseUrl}/api/upload?name=$encoded$box")
             .header("X-Token", pairing.token)
             .post(body)
             .build()
         execute(request).use { response ->
             when {
                 response.code == 401 -> throw PairingExpiredException("Pairing expired")
+                response.code == 404 && device.isNotEmpty() ->
+                    throw IllegalStateException("That phone is no longer paired")
                 !response.isSuccessful -> throw IllegalStateException("HTTP ${response.code}")
             }
         }
@@ -611,7 +663,7 @@ class RemoteClient(private val pairing: Pairing) {
         }
     }
 
-    private fun post(path: String, json: String) {
+    private fun post(path: String, json: String, notFound: String? = null) {
         val request = Request.Builder()
             .url(pairing.baseUrl + path)
             .header("X-Token", pairing.token)
@@ -621,6 +673,8 @@ class RemoteClient(private val pairing: Pairing) {
             when {
                 response.code == 401 -> throw PairingExpiredException("Pairing expired")
                 response.code == 409 -> Unit // nothing playing
+                response.code == 404 && notFound != null ->
+                    throw IllegalStateException(notFound)
                 !response.isSuccessful -> throw IllegalStateException("HTTP ${response.code}")
             }
         }

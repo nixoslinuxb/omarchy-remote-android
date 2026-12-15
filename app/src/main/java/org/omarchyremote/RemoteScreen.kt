@@ -1,5 +1,6 @@
 package org.omarchyremote
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
@@ -64,8 +65,8 @@ fun RemoteScreen(
     onVolumeDown: () -> Unit,
     onMute: () -> Unit,
     onVolumeSet: (Int) -> Unit,
-    onPaste: () -> Unit,
-    onUpload: () -> Unit,
+    onPaste: (String) -> Unit,
+    onUpload: (String) -> Unit,
     onOpenMouse: () -> Unit,
     onEnableMirrorControl: () -> Unit,
     onSelectPlayer: (String) -> Unit,
@@ -76,6 +77,13 @@ fun RemoteScreen(
     val player = state.player
     var replyTo by remember { mutableStateOf<String?>(null) }
     var islandExpanded by remember { mutableStateOf(false) }
+    // Which share is waiting for a destination: "" / "clipboard" / "files".
+    // Other online phones are offered as targets next to the computer; with
+    // none of them there is nothing to ask.
+    val selfId = state.deviceId.ifBlank { pairing.deviceId }
+    val otherDevices = state.devices.filter { it.online && it.id != selfId }
+    var sendPicker by remember { mutableStateOf("") }
+    BackHandler(enabled = sendPicker != "") { sendPicker = "" }
 
     Box(Modifier.fillMaxSize()) {
         LiquidBackdrop()
@@ -389,16 +397,20 @@ fun RemoteScreen(
                 Spacer(Modifier.width(14.dp))
                 GlassIconButton(
                     icon = "clipboard",
-                    contentDescription = "Send clipboard to computer",
-                    onClick = onPaste,
+                    contentDescription = "Send clipboard to computer or another phone",
+                    onClick = {
+                        if (otherDevices.isEmpty()) onPaste("") else sendPicker = "clipboard"
+                    },
                     size = 50.dp,
                     iconSize = 20.dp,
                 )
                 Spacer(Modifier.width(14.dp))
                 GlassIconButton(
                     icon = "upload",
-                    contentDescription = "Send files or photos to computer",
-                    onClick = onUpload,
+                    contentDescription = "Send files or photos to computer or another phone",
+                    onClick = {
+                        if (otherDevices.isEmpty()) onUpload("") else sendPicker = "files"
+                    },
                     size = 50.dp,
                     iconSize = 20.dp,
                 )
@@ -442,6 +454,94 @@ fun RemoteScreen(
                 modifier = Modifier.fillMaxWidth(),
             )
             Spacer(Modifier.height(16.dp))
+        }
+
+        // Destination sheet for clipboard / file sharing when several phones
+        // are connected. The computer is always a choice; every other online
+        // phone is one too, and the computer relays to it.
+        if (sendPicker != "") {
+            val action = sendPicker
+            fun choose(target: String) {
+                sendPicker = ""
+                if (action == "clipboard") onPaste(target) else onUpload(target)
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.50f))
+                    .combinedClickable(onClick = { sendPicker = "" }),
+            )
+            Column(
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .fillMaxWidth()
+                    .padding(horizontal = 24.dp)
+                    .glassPanel(RoundedCornerShape(24.dp))
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = if (action == "clipboard") "Send clipboard to" else "Send files to",
+                        color = OmarchyForeground,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.weight(1f),
+                    )
+                    GlassIconButton(
+                        icon = "close",
+                        contentDescription = "Cancel",
+                        onClick = { sendPicker = "" },
+                        size = 34.dp,
+                        iconSize = 14.dp,
+                    )
+                }
+                Spacer(Modifier.height(10.dp))
+                SendTargetRow(
+                    name = "This computer",
+                    detail = if (action == "clipboard")
+                        "Copy to ${pairing.host}'s clipboard"
+                    else "Save to Documents on ${pairing.host}",
+                    onClick = { choose("") },
+                )
+                otherDevices.forEach { device ->
+                    Spacer(Modifier.height(6.dp))
+                    SendTargetRow(
+                        name = device.name,
+                        detail = "Send to this phone",
+                        onClick = { choose(device.id) },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SendTargetRow(name: String, detail: String, onClick: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .glassPanel(RoundedCornerShape(16.dp))
+            .combinedClickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(
+                name,
+                color = OmarchyForeground,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                detail,
+                color = OmarchyMuted,
+                fontSize = 11.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }

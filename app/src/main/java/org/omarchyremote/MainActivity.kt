@@ -21,6 +21,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
@@ -117,10 +118,16 @@ private fun App(
     // The listener needs access before it can forward anything.
     var notifyAccess by remember { mutableStateOf(hasNotificationAccess(context)) }
 
+    // Which phone the files picked next are meant for; empty is the computer.
+    // Saved, so picking files in another app and coming back still knows the
+    // destination even if the activity was recreated in between.
+    var uploadTarget by rememberSaveable { mutableStateOf("") }
     val filePicker = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenMultipleDocuments()
     ) { uris: List<Uri> ->
-        if (uris.isNotEmpty()) viewModel.uploadFiles(uris)
+        val target = uploadTarget
+        uploadTarget = ""
+        if (uris.isNotEmpty()) viewModel.uploadFiles(uris, target)
     }
 
     // Trade the QR key for this phone's own token, then attach.
@@ -444,13 +451,16 @@ private fun App(
         onVolumeDown = { viewModel.volume("down") },
         onMute = { viewModel.volume("mute") },
         onVolumeSet = { viewModel.volume("set", it) },
-        onPaste = {
+        onPaste = { target ->
             val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
             val text = clipboard?.primaryClip?.takeIf { it.itemCount > 0 }
                 ?.getItemAt(0)?.coerceToText(context)?.toString()
-            viewModel.sendClipboard(text ?: "")
+            viewModel.sendClipboard(text ?: "", target)
         },
-        onUpload = { filePicker.launch(arrayOf("*/*")) },
+        onUpload = { target ->
+            uploadTarget = target
+            filePicker.launch(arrayOf("*/*"))
+        },
         onOpenMouse = { showMouse = true },
         onEnableMirrorControl = {
             runCatching {

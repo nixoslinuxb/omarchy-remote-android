@@ -83,11 +83,18 @@ trackpad with the phone keyboard open.
   key, and the app trades it for a token of its own — so several phones can be
   paired to one computer, each with its own clipboard, files and messages.
 - Album art, title, artist, album, live playback state
-- **Send clipboard**: one tap copies the phone clipboard onto the computer
-- **Receive clipboard**: when the bar's paste icon is pressed, the next poll puts
-  the computer's clipboard on the phone (with a short notice)
-- **Send files or photos**: pick one or several at once; each lands in  `~/Documents/omarchy-remote/`, sent one after another with a "Sent n of m"
-  counter
+- **Send clipboard**: one tap copies the phone clipboard onto the computer. When
+  another phone is connected, a small sheet first asks which device it should go
+  to: the computer, or one of the other connected phones (the computer relays it
+  into that phone's clipboard queue).
+- **Receive clipboard**: when the bar's paste icon is pressed — or another phone
+  shares its clipboard — the next poll puts the text on this phone (with a
+  short notice)
+- **Send files or photos**: pick one or several at once; each lands in
+  `~/Documents/omarchy-remote/`, sent one after another with a "Sent n of m"
+  counter. With another phone connected, the same device sheet asks whether the
+  files are for the computer or for one of the other phones; relayed files wait
+  in that phone's outbox and arrive in its `Downloads/OmarchyRemote/`
 - **Receive files**: files queued on the computer with **Send to phone** are
   downloaded and saved to `Downloads/OmarchyRemote/` on the phone. A real
   Android notification reports **File received** (or **File not received** with

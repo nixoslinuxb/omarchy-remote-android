@@ -132,6 +132,19 @@ fun LiveFullscreenScreen(
             )
         }
 
+        if (state.livePaused) {
+            Text(
+                "Live view paused",
+                color = OmarchyForeground,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Medium,
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .liquidGlass(RoundedCornerShape(999.dp))
+                    .padding(horizontal = 18.dp, vertical = 8.dp),
+            )
+        }
+
         // Any tap on the picture brings the controls back (or hides them).
         Box(
             Modifier

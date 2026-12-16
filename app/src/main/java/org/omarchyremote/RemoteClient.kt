@@ -209,6 +209,9 @@ data class RemoteSnapshot(
     /** This phone asked for the live view and the computer is waiting for its
      *  user to allow it. */
     val livePending: Boolean = false,
+    /** The stream is subscribed but paused: the approved window is hidden or
+     *  covered on the computer, so nothing is being captured right now. */
+    val livePaused: Boolean = false,
     /** A fullscreen game is running on the computer. */
     val gameActive: Boolean = false,
     val gameTitle: String = "",
@@ -359,6 +362,7 @@ class RemoteClient(private val pairing: Pairing) {
             liveHeight = liveHeight,
             liveAudio = liveAudio,
             livePending = liveJson?.optBoolean("pending", false) ?: false,
+            livePaused = liveJson?.optBoolean("paused", false) ?: false,
             gameActive = root.optJSONObject("game")?.optBoolean("active", false) ?: false,
             gameTitle = root.optJSONObject("game")?.optString("title", "").orEmpty(),
             gameClass = root.optJSONObject("game")?.optString("class", "").orEmpty(),

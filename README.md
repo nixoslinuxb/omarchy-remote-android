@@ -102,7 +102,10 @@ trackpad with the phone keyboard open.
   SurfaceView (hardware H.264 decoder, AudioTrack for the sound). Nothing is
   captured until the computer's user allows the request: the media page shows
   "Waiting for approval" until they tap Allow in the computer's bar (or run
-  `omarchy-remote live-allow`), and a denial returns to the artwork. A
+  `omarchy-remote live-allow`), and a denial returns to the artwork. When the
+  approved window goes fullscreen on the computer the capture restarts at the
+  new size and the phone video continues; if the window is hidden or covered
+  the stream pauses ("Live view paused") and resumes when it is visible again. A
   fullscreen icon in the bottom-right corner of the live picture opens the
   video full screen in landscape, with a liquid-glass control overlay that
   fades out on itself while playing and returns on a tap (exit, title, seek

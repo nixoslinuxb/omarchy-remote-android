@@ -86,6 +86,8 @@ data class RemoteUiState(
     val liveAudio: Boolean = false,
     /** Waiting for the computer's user to allow the live view. */
     val livePending: Boolean = false,
+    /** Subscribed, but the computer paused the capture (window hidden/covered). */
+    val livePaused: Boolean = false,
     /** A fullscreen game is running on the computer. */
     val gameActive: Boolean = false,
     val gameTitle: String = "",
@@ -810,20 +812,21 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
         }
         if (!started.ok) {
             _state.update {
-                it.copy(liveActive = false, livePending = false,
+                it.copy(liveActive = false, livePending = false, livePaused = false,
                     liveWidth = 0, liveHeight = 0, liveAudio = false)
             }
             return
         }
         if (started.pending) {
             // Nothing is captured until the computer's user allows the view.
-            _state.update { it.copy(liveActive = false, livePending = true) }
+            _state.update { it.copy(liveActive = false, livePending = true, livePaused = false) }
             return
         }
         _state.update {
             it.copy(
                 liveActive = true,
                 livePending = false,
+                livePaused = false,
                 liveWidth = started.width.takeIf { w -> w > 0 } ?: it.liveWidth,
                 liveHeight = started.height.takeIf { h -> h > 0 } ?: it.liveHeight,
                 liveAudio = started.audio,
@@ -845,7 +848,7 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
         if (_state.value.liveActive || _state.value.livePending ||
             _state.value.liveWidth > 0) {
             _state.update {
-                it.copy(liveActive = false, livePending = false,
+                it.copy(liveActive = false, livePending = false, livePaused = false,
                     liveWidth = 0, liveHeight = 0, liveAudio = false)
             }
         }
@@ -960,7 +963,23 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
         val wanted = liveWanted && _state.value.liveActive && _state.value.liveAudio && hasHeadphones()
         if (wanted) {
             if (liveAudioDecoder == null) {
-                val decoder = LiveAudioDecoder(active) { }
+                var decoder: LiveAudioDecoder? = null
+                decoder = LiveAudioDecoder(active) {
+                    viewModelScope.launch {
+                        // The stream was re-opened by the computer (a window
+                        // change restarts the capture); reconnect while live.
+                        val ended = decoder
+                        if (ended != null && liveAudioDecoder === ended) {
+                            liveAudioDecoder = null
+                            delay(700)
+                            val current = _state.value
+                            if (liveWanted && current.liveActive && !current.livePaused &&
+                                current.liveAudio && hasHeadphones()) {
+                                syncLiveAudio(active)
+                            }
+                        }
+                    }
+                }
                 liveAudioDecoder = decoder
                 decoder.start()
             }
@@ -983,18 +1002,17 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
     private suspend fun onLiveEnded(active: RemoteClient) {
         if (liveVideo == null && liveAudioDecoder == null) return
         stopLiveDecoders()
-        _state.update {
-            it.copy(liveActive = false, livePending = false,
-                liveWidth = 0, liveHeight = 0, liveAudio = false)
-        }
         if (!liveWanted) return
-        // The stream ended on the computer (the approved window went away, or
-        // the session was stopped). Do not silently ask again: a new view needs
-        // the computer's user to allow it again, which happens next time the
-        // media page is opened.
-        liveWanted = false
-        showNotice("Live view stopped on the computer")
-        withContext(Dispatchers.IO) { runCatching { active.liveStop() } }
+        // The computer ended the stream. That may be a real stop (the window
+        // closed, the session expired or was ended) or a capture restart for
+        // the same approved window (a fullscreen toggle changes the captured
+        // region). Wait a moment and reattach if the session is still active;
+        // the regular poll clears liveActive/liveWanted when it really ended.
+        delay(700)
+        val current = _state.value
+        if (liveWanted && client === active && current.liveActive && !current.livePaused) {
+            startLiveDecoders(active)
+        }
     }
 
     /**
@@ -1007,11 +1025,13 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
         if (!liveWanted) return
         val current = _state.value
         if (snapshot.liveActive) {
-            if (!current.liveActive || current.livePending) {
+            if (!current.liveActive || current.livePending ||
+                current.livePaused != snapshot.livePaused) {
                 _state.update {
                     it.copy(
                         liveActive = true,
                         livePending = false,
+                        livePaused = snapshot.livePaused,
                         liveWidth = snapshot.liveWidth.takeIf { w -> w > 0 } ?: it.liveWidth,
                         liveHeight = snapshot.liveHeight.takeIf { h -> h > 0 } ?: it.liveHeight,
                         liveAudio = snapshot.liveAudio,
@@ -1019,14 +1039,18 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
                 }
                 watchAudioRoute()
             }
-            if (liveSurface != null && liveVideo == null && !liveStarting) {
+            if (snapshot.livePaused) {
+                // The computer paused the capture (window hidden/covered): end
+                // the decoders and wait; they restart when the capture resumes.
+                if (liveVideo != null || liveAudioDecoder != null) stopLiveDecoders()
+            } else if (liveSurface != null && liveVideo == null && !liveStarting) {
                 startLiveDecoders(active)
             }
         } else if (snapshot.livePending) {
             liveRequestedAt = android.os.SystemClock.elapsedRealtime()
-            if (!current.livePending || current.liveActive) {
+            if (!current.livePending || current.liveActive || current.livePaused) {
                 _state.update {
-                    it.copy(liveActive = false, livePending = true,
+                    it.copy(liveActive = false, livePending = true, livePaused = false,
                         liveWidth = 0, liveHeight = 0, liveAudio = false)
                 }
             }
@@ -1045,7 +1069,7 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
             stopLiveDecoders()
             unwatchAudioRoute()
             _state.update {
-                it.copy(liveActive = false, livePending = false,
+                it.copy(liveActive = false, livePending = false, livePaused = false,
                     liveWidth = 0, liveHeight = 0, liveAudio = false)
             }
         }

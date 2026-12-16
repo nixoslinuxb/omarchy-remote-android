@@ -482,6 +482,20 @@ fun RemoteScreen(
                             iconSize = 17.dp,
                         )
                     }
+                    // The computer paused the capture because the approved
+                    // window is hidden, covered or on another workspace.
+                    if (state.livePaused) {
+                        Text(
+                            "Live view paused",
+                            color = OmarchyForeground,
+                            fontSize = 12.sp,
+                            modifier = Modifier
+                                .align(Alignment.TopCenter)
+                                .padding(top = 16.dp)
+                                .liquidGlass(RoundedCornerShape(999.dp))
+                                .padding(horizontal = 14.dp, vertical = 6.dp),
+                        )
+                    }
                 } else if (art != null) {
                     // Many players (Chromium's YouTube session in particular)
                     // publish a very small thumbnail, so blowing it up to fill a

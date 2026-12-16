@@ -27,6 +27,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.viewmodel.compose.viewModel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -111,6 +112,8 @@ private fun App(
     var showMouse by remember { mutableStateOf(false) }
     var showShortcuts by remember { mutableStateOf(false) }
     var showTerminal by remember { mutableStateOf(false) }
+    // The live player video opened full screen (media page only).
+    var showFullscreen by rememberSaveable { mutableStateOf(false) }
     var connecting by remember { mutableStateOf(false) }
     var scanningDone by remember { mutableStateOf<PairingRequest?>(null) }
     var pairingError by remember { mutableStateOf<String?>(null) }
@@ -406,6 +409,39 @@ private fun App(
         return
     }
 
+    // While the media page (or its fullscreen player) is visible and something
+    // is playing, the computer streams the player's window here. Leaving those
+    // screens or backgrounding the app ends the stream.
+    val hasPlayer = state.player != null
+    val mediaVisible = !showTerminal && !showShortcuts && !showMouse
+    LifecycleResumeEffect(hasPlayer && mediaVisible) {
+        if (hasPlayer && mediaVisible) viewModel.startLive() else viewModel.stopLive()
+        onPauseOrDispose { viewModel.stopLive() }
+    }
+
+    // If the computer ends the live stream (the video stopped), leave the
+    // fullscreen player instead of showing a dead black screen.
+    LaunchedEffect(state.liveActive) {
+        if (!state.liveActive && showFullscreen) showFullscreen = false
+    }
+
+    if (showFullscreen && state.liveActive) {
+        LiveFullscreenScreen(
+            state = state,
+            onPlayPause = { viewModel.media("playpause") },
+            onNext = { viewModel.media("next") },
+            onPrevious = { viewModel.media("previous") },
+            onSeek = { viewModel.seekTo(it) },
+            onVolumeUp = { viewModel.volume("up") },
+            onVolumeDown = { viewModel.volume("down") },
+            onMute = { viewModel.volume("mute") },
+            onLiveSurface = { surface -> viewModel.onLiveSurface(surface) },
+            onLiveSurfaceLost = { surface -> viewModel.onLiveSurfaceLost(surface) },
+            onExit = { showFullscreen = false },
+        )
+        return
+    }
+
     if (showTerminal) {
         val windowView = androidx.compose.ui.platform.LocalView.current
         BackHandler {
@@ -505,9 +541,9 @@ private fun App(
         onMarkRead = { key -> NotificationBridge.get()?.markRead(key) },
         onAcceptClipboard = { offer -> viewModel.acceptPendingClipboard(offer) },
         onDeclineClipboard = { offer -> viewModel.declinePendingClipboard(offer) },
-        onLiveStart = { viewModel.startLive() },
-        onLiveStop = { viewModel.stopLive() },
         onLiveSurface = { surface -> viewModel.onLiveSurface(surface) },
+        onLiveSurfaceLost = { surface -> viewModel.onLiveSurfaceLost(surface) },
+        onOpenFullscreen = { showFullscreen = true },
         onUnpair = {
             viewModel.disconnect {
                 PairingStore.clear(context)

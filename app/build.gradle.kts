@@ -70,8 +70,8 @@ android {
         applicationId = "org.omarchyremote"
         minSdk = 36
         targetSdk = 36
-        versionCode = 14
-        versionName = "1.1.10"
+        versionCode = 15
+        versionName = "1.1.11"
     }
 
     signingConfigs {

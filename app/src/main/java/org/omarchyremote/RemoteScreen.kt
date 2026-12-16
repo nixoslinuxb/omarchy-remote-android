@@ -48,7 +48,6 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.lifecycle.compose.LifecycleResumeEffect
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import androidx.compose.ui.text.font.FontWeight
@@ -84,9 +83,9 @@ fun RemoteScreen(
     onMarkRead: (String) -> Unit,
     onAcceptClipboard: (PendingClipboard) -> Unit,
     onDeclineClipboard: (PendingClipboard) -> Unit,
-    onLiveStart: () -> Unit,
-    onLiveStop: () -> Unit,
-    onLiveSurface: (android.view.Surface?) -> Unit,
+    onLiveSurface: (android.view.Surface) -> Unit,
+    onLiveSurfaceLost: (android.view.Surface) -> Unit,
+    onOpenFullscreen: () -> Unit,
     onUnpair: () -> Unit,
 ) {
     val player = state.player
@@ -98,14 +97,8 @@ fun RemoteScreen(
     val selfId = state.deviceId.ifBlank { pairing.deviceId }
     val otherDevices = state.devices.filter { it.online && it.id != selfId }
 
-    // While the media page is in the foreground and something is playing, the
-    // computer streams that player's window here instead of the still cover.
-    // Leaving the page or backgrounding the app ends the stream.
-    val hasPlayer = state.player != null
-    LifecycleResumeEffect(hasPlayer) {
-        if (hasPlayer) onLiveStart() else onLiveStop()
-        onPauseOrDispose { onLiveStop() }
-    }
+    // The live stream itself is started and stopped one level up (MainActivity),
+    // so moving into the fullscreen player does not interrupt it.
     var sendPicker by remember { mutableStateOf("") }
     BackHandler(enabled = sendPicker != "") { sendPicker = "" }
 
@@ -398,7 +391,7 @@ fun RemoteScreen(
                                             holder: SurfaceHolder, format: Int, width: Int, height: Int,
                                         ) = Unit
                                         override fun surfaceDestroyed(holder: SurfaceHolder) {
-                                            onLiveSurface(null)
+                                            onLiveSurfaceLost(holder.surface)
                                         }
                                     })
                                 }
@@ -407,6 +400,21 @@ fun RemoteScreen(
                                 else Modifier.fillMaxHeight())
                                 .aspectRatio(ratio)
                                 .clip(RoundedCornerShape(22.dp)),
+                        )
+                    }
+                    // Fullscreen sits in the bottom-right corner of the live
+                    // picture, where a video player puts it.
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(18.dp),
+                    ) {
+                        GlassIconButton(
+                            icon = "fullscreen",
+                            contentDescription = "Play full screen",
+                            onClick = onOpenFullscreen,
+                            size = 40.dp,
+                            iconSize = 17.dp,
                         )
                     }
                 } else if (art != null) {
@@ -1005,7 +1013,7 @@ private fun DynamicIsland(
 }
 
 @Composable
-private fun SeekBar(
+fun SeekBar(
     positionMs: Long,
     lengthMs: Long,
     enabled: Boolean,
@@ -1071,7 +1079,7 @@ private fun SeekBar(
     }
 }
 
-private fun clock(ms: Long): String {
+fun clock(ms: Long): String {
     if (ms <= 0) return "0:00"
     val total = ms / 1000
     return "%d:%02d".format(total / 60, total % 60)

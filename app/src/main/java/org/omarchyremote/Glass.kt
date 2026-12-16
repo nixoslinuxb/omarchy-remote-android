@@ -124,6 +124,36 @@ fun GlassIconButton(
     }
 }
 
+/**
+ * Frosted liquid-glass surface for overlays that sit on top of video: a deeper
+ * tint so controls stay readable over bright frames, a soft top gloss and a
+ * bright hairline rim, matching the rest of the app's glass material.
+ */
+@Composable
+fun Modifier.liquidGlass(
+    shape: Shape = RoundedCornerShape(28.dp),
+): Modifier = this
+    .clip(shape)
+    .background(
+        Brush.verticalGradient(
+            listOf(
+                Color.White.copy(alpha = 0.22f),
+                Color.Black.copy(alpha = 0.42f),
+                Color.Black.copy(alpha = 0.62f),
+            )
+        )
+    )
+    .border(
+        width = 1.dp,
+        brush = Brush.verticalGradient(
+            listOf(
+                Color.White.copy(alpha = 0.42f),
+                Color.White.copy(alpha = 0.10f),
+            )
+        ),
+        shape = shape,
+    )
+
 /** A flat glass panel with the same material as the buttons. */
 @Composable
 fun Modifier.glassPanel(

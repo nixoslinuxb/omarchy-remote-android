@@ -831,15 +831,26 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    /** The video SurfaceView's Surface appeared or is going away. */
-    fun onLiveSurface(surface: android.view.Surface?) {
+    /** The video SurfaceView's Surface is ready: decode onto it. */
+    fun onLiveSurface(surface: android.view.Surface) {
         if (surface === liveSurface) return
         liveSurface = surface
-        if (surface == null) {
-            stopLiveDecoders()
-        } else if (liveWanted && _state.value.liveActive) {
+        stopLiveDecoders()
+        if (liveWanted && _state.value.liveActive) {
             client?.let { startLiveDecoders(it) }
         }
+    }
+
+    /**
+     * A SurfaceView's Surface went away. Only the surface that is currently
+     * attached ends the decoder: when the video moves between the media page
+     * and the fullscreen view, the old view's destroy callback can arrive
+     * after the new view's surface is already ready.
+     */
+    fun onLiveSurfaceLost(surface: android.view.Surface) {
+        if (liveSurface !== surface) return
+        liveSurface = null
+        stopLiveDecoders()
     }
 
     private fun startLiveDecoders(active: RemoteClient) {

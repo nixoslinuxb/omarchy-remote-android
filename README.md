@@ -92,7 +92,11 @@ trackpad with the phone keyboard open.
   playing, the cover area switches to the **live video of the player's window**
   on the computer. The computer captures the window with `gpu-screen-recorder`,
   remuxes it to H.264 + AAC, and the phone decodes it straight onto a
-  SurfaceView (hardware H.264 decoder, AudioTrack for the sound). Several
+  SurfaceView (hardware H.264 decoder, AudioTrack for the sound). A fullscreen
+  icon in the bottom-right corner of the live picture opens the video full
+  screen in landscape, with a liquid-glass control overlay that fades out on
+  itself while playing and returns on a tap (exit, title, seek bar, previous /
+  play-pause / next, volume). Several
   phones can watch at once — each gets the same live stream in parallel. Sound
   plays on the phone only while headphones (wired, Bluetooth or USB) are
   connected: without headphones the phone stays silent, and unplugging them

@@ -139,6 +139,7 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
     private var liveVideo: LiveVideoDecoder? = null
     private var liveAudioDecoder: LiveAudioDecoder? = null
     private var liveJob: Job? = null
+    private var audioRouteCallback: android.media.AudioDeviceCallback? = null
 
     /** Pointer traffic is high-frequency and must never queue behind polling. */
     private val pointerScope = kotlinx.coroutines.CoroutineScope(
@@ -214,6 +215,7 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
         liveStarting = false
         liveJob?.cancel()
         liveJob = null
+        unwatchAudioRoute()
         stopLiveDecoders()
         liveSurface = null
         lastRingId = ""
@@ -805,6 +807,7 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
                 liveAudio = started.audio,
             )
         }
+        watchAudioRoute()
         startLiveDecoders(active)
     }
 
@@ -815,6 +818,7 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
         liveJob?.cancel()
         liveJob = null
         liveStarting = false
+        unwatchAudioRoute()
         stopLiveDecoders()
         if (_state.value.liveActive || _state.value.liveWidth > 0) {
             _state.update {
@@ -853,7 +857,7 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
                             liveAudio = hasAudio,
                         )
                     }
-                    if (hasAudio) startLiveAudio(active)
+                    syncLiveAudio(active)
                 }
             },
             onEnded = {
@@ -862,21 +866,83 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
         )
         liveVideo = decoder
         decoder.start()
-        if (_state.value.liveAudio) startLiveAudio(active)
+        syncLiveAudio(active)
     }
 
-    private fun startLiveAudio(active: RemoteClient) {
-        if (liveAudioDecoder != null) return
-        val decoder = LiveAudioDecoder(active) { }
-        liveAudioDecoder = decoder
-        decoder.start()
+    /**
+     * True when the phone is routing sound to headphones rather than its
+     * speaker: wired headset/headphones, Bluetooth A2DP/LE or a USB headset.
+     */
+    private fun hasHeadphones(): Boolean {
+        val manager = getApplication<Application>()
+            .getSystemService(android.media.AudioManager::class.java) ?: return false
+        return manager.getDevices(android.media.AudioManager.GET_DEVICES_OUTPUTS).any { device ->
+            when (device.type) {
+                android.media.AudioDeviceInfo.TYPE_WIRED_HEADSET,
+                android.media.AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
+                android.media.AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
+                android.media.AudioDeviceInfo.TYPE_BLUETOOTH_SCO,
+                android.media.AudioDeviceInfo.TYPE_USB_HEADSET,
+                android.media.AudioDeviceInfo.TYPE_USB_DEVICE,
+                android.media.AudioDeviceInfo.TYPE_BLE_HEADSET,
+                android.media.AudioDeviceInfo.TYPE_HEARING_AID -> true
+                else -> false
+            }
+        }
+    }
+
+    /** Watches headphone plug/unplug while a live stream is active. */
+    private fun watchAudioRoute() {
+        if (audioRouteCallback != null) return
+        val manager = getApplication<Application>()
+            .getSystemService(android.media.AudioManager::class.java) ?: return
+        val callback = object : android.media.AudioDeviceCallback() {
+            override fun onAudioDevicesAdded(added: Array<out android.media.AudioDeviceInfo>?) {
+                client?.let { syncLiveAudio(it) }
+            }
+            override fun onAudioDevicesRemoved(removed: Array<out android.media.AudioDeviceInfo>?) {
+                client?.let { syncLiveAudio(it) }
+            }
+        }
+        audioRouteCallback = callback
+        runCatching { manager.registerAudioDeviceCallback(callback, null) }
+    }
+
+    private fun unwatchAudioRoute() {
+        val callback = audioRouteCallback ?: return
+        audioRouteCallback = null
+        val manager = getApplication<Application>()
+            .getSystemService(android.media.AudioManager::class.java)
+        runCatching { manager?.unregisterAudioDeviceCallback(callback) }
+    }
+
+    /**
+     * Live sound follows the headphones: it plays only while the stream has an
+     * audio track, the stream is live, and headphones are connected. Unplugging
+     * them stops the phone audio at once instead of blaring it on the speaker.
+     */
+    private fun syncLiveAudio(active: RemoteClient) {
+        val wanted = liveWanted && _state.value.liveActive && _state.value.liveAudio && hasHeadphones()
+        if (wanted) {
+            if (liveAudioDecoder == null) {
+                val decoder = LiveAudioDecoder(active) { }
+                liveAudioDecoder = decoder
+                decoder.start()
+            }
+        } else {
+            stopLiveAudio()
+        }
+    }
+
+    private fun stopLiveAudio() {
+        liveAudioDecoder?.stop()
+        liveAudioDecoder = null
     }
 
     private fun stopLiveDecoders() {
         liveVideo?.stop()
         liveVideo = null
-        liveAudioDecoder?.stop()
-        liveAudioDecoder = null
+        stopLiveAudio()
     }
 
     private suspend fun onLiveEnded(active: RemoteClient) {

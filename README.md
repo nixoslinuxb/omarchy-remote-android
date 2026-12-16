@@ -92,9 +92,13 @@ trackpad with the phone keyboard open.
   playing, the cover area switches to the **live video of the player's window**
   on the computer. The computer captures the window with `gpu-screen-recorder`,
   remuxes it to H.264 + AAC, and the phone decodes it straight onto a
-  SurfaceView (hardware H.264 decoder, AudioTrack for the sound). Leaving the
-  media page or backgrounding the app ends the stream; if the player window
-  is not visible on the computer the page keeps showing the artwork.
+  SurfaceView (hardware H.264 decoder, AudioTrack for the sound). Several
+  phones can watch at once — each gets the same live stream in parallel. Sound
+  plays on the phone only while headphones (wired, Bluetooth or USB) are
+  connected: without headphones the phone stays silent, and unplugging them
+  stops the audio immediately. Leaving the media page or backgrounding the app
+  ends the stream; if the player window is not visible on the computer the page
+  keeps showing the artwork.
 - Album art, title, artist, album, live playback state
 - **Send clipboard**: one tap copies the phone clipboard onto the computer. When
   another phone is connected, a small sheet first asks which device it should go

@@ -407,7 +407,36 @@ fun RemoteScreen(
                 contentAlignment = Alignment.Center,
             ) {
                 val art = state.artwork
-                if (state.liveActive) {
+                if (state.livePending && !state.liveActive) {
+                    // The computer is asking its user to allow the live view;
+                    // nothing is captured until they do.
+                    Column(
+                        modifier = Modifier.fillMaxSize().padding(24.dp),
+                        verticalArrangement = Arrangement.Center,
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        AssetIcon(
+                            name = "play",
+                            tint = OmarchyMuted,
+                            contentDescription = null,
+                            modifier = Modifier.size(48.dp),
+                        )
+                        Spacer(Modifier.height(12.dp))
+                        Text(
+                            "Waiting for approval",
+                            color = OmarchyForeground,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            "Allow the live video on the computer to watch it here",
+                            color = OmarchyMuted,
+                            fontSize = 12.sp,
+                            textAlign = TextAlign.Center,
+                        )
+                    }
+                } else if (state.liveActive) {
                     // The computer is streaming the playing window's video;
                     // show it in place of the cover, letterboxed to its shape.
                     val ratio = if (state.liveWidth > 0 && state.liveHeight > 0)

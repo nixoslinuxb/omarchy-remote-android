@@ -84,6 +84,8 @@ data class RemoteUiState(
     val liveHeight: Int = 0,
     /** The live stream includes the player's audio track. */
     val liveAudio: Boolean = false,
+    /** Waiting for the computer's user to allow the live view. */
+    val livePending: Boolean = false,
     /** A fullscreen game is running on the computer. */
     val gameActive: Boolean = false,
     val gameTitle: String = "",
@@ -147,6 +149,7 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
     private var liveJob: Job? = null
     private var audioRouteCallback: android.media.AudioDeviceCallback? = null
     private var gameStatsJob: Job? = null
+    private var liveRequestedAt: Long = 0
 
     /** Pointer traffic is high-frequency and must never queue behind polling. */
     private val pointerScope = kotlinx.coroutines.CoroutineScope(
@@ -792,6 +795,7 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
     private suspend fun beginLive(active: RemoteClient) {
         if (liveStarting || !liveWanted) return
         liveStarting = true
+        liveRequestedAt = android.os.SystemClock.elapsedRealtime()
         val started = withContext(Dispatchers.IO) {
             runCatching { active.liveStart() }.getOrElse { error ->
                 if (error is PairingExpiredException) handleFailure(error)
@@ -799,19 +803,27 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
             }
         }
         liveStarting = false
+        liveRequestedAt = android.os.SystemClock.elapsedRealtime()
         if (!liveWanted) {
             if (started.ok) withContext(Dispatchers.IO) { runCatching { active.liveStop() } }
             return
         }
         if (!started.ok) {
             _state.update {
-                it.copy(liveActive = false, liveWidth = 0, liveHeight = 0, liveAudio = false)
+                it.copy(liveActive = false, livePending = false,
+                    liveWidth = 0, liveHeight = 0, liveAudio = false)
             }
+            return
+        }
+        if (started.pending) {
+            // Nothing is captured until the computer's user allows the view.
+            _state.update { it.copy(liveActive = false, livePending = true) }
             return
         }
         _state.update {
             it.copy(
                 liveActive = true,
+                livePending = false,
                 liveWidth = started.width.takeIf { w -> w > 0 } ?: it.liveWidth,
                 liveHeight = started.height.takeIf { h -> h > 0 } ?: it.liveHeight,
                 liveAudio = started.audio,
@@ -830,9 +842,11 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
         liveStarting = false
         unwatchAudioRoute()
         stopLiveDecoders()
-        if (_state.value.liveActive || _state.value.liveWidth > 0) {
+        if (_state.value.liveActive || _state.value.livePending ||
+            _state.value.liveWidth > 0) {
             _state.update {
-                it.copy(liveActive = false, liveWidth = 0, liveHeight = 0, liveAudio = false)
+                it.copy(liveActive = false, livePending = false,
+                    liveWidth = 0, liveHeight = 0, liveAudio = false)
             }
         }
         val active = client ?: return
@@ -970,13 +984,17 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
         if (liveVideo == null && liveAudioDecoder == null) return
         stopLiveDecoders()
         _state.update {
-            it.copy(liveActive = false, liveWidth = 0, liveHeight = 0, liveAudio = false)
+            it.copy(liveActive = false, livePending = false,
+                liveWidth = 0, liveHeight = 0, liveAudio = false)
         }
         if (!liveWanted) return
-        // The stream dropped while the media page is still open: resume once
-        // after a short pause (the computer may have restarted the capture).
-        delay(1500)
-        if (liveWanted && client === active) beginLive(active)
+        // The stream ended on the computer (the approved window went away, or
+        // the session was stopped). Do not silently ask again: a new view needs
+        // the computer's user to allow it again, which happens next time the
+        // media page is opened.
+        liveWanted = false
+        showNotice("Live view stopped on the computer")
+        withContext(Dispatchers.IO) { runCatching { active.liveStop() } }
     }
 
     /**
@@ -987,26 +1005,48 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
      */
     private fun syncLive(active: RemoteClient, snapshot: RemoteSnapshot) {
         if (!liveWanted) return
+        val current = _state.value
         if (snapshot.liveActive) {
-            if (!_state.value.liveActive) {
+            if (!current.liveActive || current.livePending) {
                 _state.update {
                     it.copy(
                         liveActive = true,
+                        livePending = false,
                         liveWidth = snapshot.liveWidth.takeIf { w -> w > 0 } ?: it.liveWidth,
                         liveHeight = snapshot.liveHeight.takeIf { h -> h > 0 } ?: it.liveHeight,
                         liveAudio = snapshot.liveAudio,
                     )
                 }
+                watchAudioRoute()
             }
             if (liveSurface != null && liveVideo == null && !liveStarting) {
                 startLiveDecoders(active)
             }
-        } else if (_state.value.liveActive && liveVideo == null) {
-            // Started but the computer no longer has it and no decoder came up:
-            // give up quietly instead of asking again in a loop.
+        } else if (snapshot.livePending) {
+            liveRequestedAt = android.os.SystemClock.elapsedRealtime()
+            if (!current.livePending || current.liveActive) {
+                _state.update {
+                    it.copy(liveActive = false, livePending = true,
+                        liveWidth = 0, liveHeight = 0, liveAudio = false)
+                }
+            }
+        } else {
+            // Neither pending nor active. The poll snapshot may have been read
+            // just before our start request reached the computer, so give that
+            // request a moment to show up before treating it as refused.
+            val elapsed = android.os.SystemClock.elapsedRealtime() - liveRequestedAt
+            if (elapsed < 2_500) return
+            if (current.livePending) {
+                showNotice("Live view was not approved on the computer")
+            } else if (current.liveActive) {
+                showNotice("Live view stopped on the computer")
+            }
             liveWanted = false
+            stopLiveDecoders()
+            unwatchAudioRoute()
             _state.update {
-                it.copy(liveActive = false, liveWidth = 0, liveHeight = 0, liveAudio = false)
+                it.copy(liveActive = false, livePending = false,
+                    liveWidth = 0, liveHeight = 0, liveAudio = false)
             }
         }
     }

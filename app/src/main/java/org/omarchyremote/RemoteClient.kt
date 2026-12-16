@@ -206,6 +206,9 @@ data class RemoteSnapshot(
     val liveHeight: Int = 0,
     /** The live stream carries the player's audio track too. */
     val liveAudio: Boolean = false,
+    /** This phone asked for the live view and the computer is waiting for its
+     *  user to allow it. */
+    val livePending: Boolean = false,
     /** A fullscreen game is running on the computer. */
     val gameActive: Boolean = false,
     val gameTitle: String = "",
@@ -355,6 +358,7 @@ class RemoteClient(private val pairing: Pairing) {
             liveWidth = liveWidth,
             liveHeight = liveHeight,
             liveAudio = liveAudio,
+            livePending = liveJson?.optBoolean("pending", false) ?: false,
             gameActive = root.optJSONObject("game")?.optBoolean("active", false) ?: false,
             gameTitle = root.optJSONObject("game")?.optString("title", "").orEmpty(),
             gameClass = root.optJSONObject("game")?.optString("class", "").orEmpty(),
@@ -743,7 +747,14 @@ class RemoteClient(private val pairing: Pairing) {
     }
 
     /** Result of asking the computer to start streaming the player's window. */
-    data class LiveStart(val ok: Boolean, val width: Int = 0, val height: Int = 0, val audio: Boolean = false)
+    data class LiveStart(
+        val ok: Boolean,
+        /** The computer is asking its user to allow the live view. */
+        val pending: Boolean = false,
+        val width: Int = 0,
+        val height: Int = 0,
+        val audio: Boolean = false,
+    )
 
     /**
      * Asks the computer to start streaming the current player's window to this
@@ -758,6 +769,8 @@ class RemoteClient(private val pairing: Pairing) {
             val info = root.optJSONObject("live")?.optJSONObject("info")
             LiveStart(
                 ok = root.optBoolean("ok", false),
+                pending = root.optBoolean("pending", false) ||
+                    (root.optJSONObject("live")?.optBoolean("pending", false) ?: false),
                 width = info?.optInt("w", 0) ?: 0,
                 height = info?.optInt("h", 0) ?: 0,
                 audio = !info?.optString("audio", "").isNullOrEmpty(),

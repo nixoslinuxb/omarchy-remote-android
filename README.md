@@ -88,6 +88,13 @@ trackpad with the phone keyboard open.
 - QR-only pairing; there is no manual link entry. The code carries a one-time
   key, and the app trades it for a token of its own — so several phones can be
   paired to one computer, each with its own clipboard, files and messages.
+- **Live video while playing**: with the media page open and something
+  playing, the cover area switches to the **live video of the player's window**
+  on the computer. The computer captures the window with `gpu-screen-recorder`,
+  remuxes it to H.264 + AAC, and the phone decodes it straight onto a
+  SurfaceView (hardware H.264 decoder, AudioTrack for the sound). Leaving the
+  media page or backgrounding the app ends the stream; if the player window
+  is not visible on the computer the page keeps showing the artwork.
 - Album art, title, artist, album, live playback state
 - **Send clipboard**: one tap copies the phone clipboard onto the computer. When
   another phone is connected, a small sheet first asks which device it should go

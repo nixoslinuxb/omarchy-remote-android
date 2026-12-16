@@ -77,6 +77,13 @@ data class RemoteUiState(
     val folderTarget: String = "",
     /** True when pending folders go directly to another phone (P2P). */
     val folderDirect: Boolean = false,
+    /** The computer is streaming the playing video to this phone. */
+    val liveActive: Boolean = false,
+    /** Video geometry of the live stream, used to size the SurfaceView. */
+    val liveWidth: Int = 0,
+    val liveHeight: Int = 0,
+    /** The live stream includes the player's audio track. */
+    val liveAudio: Boolean = false,
 ) {
     /**
      * Other phones that can receive a share right now. When this is non-empty a
@@ -126,6 +133,12 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
     private var lastRingId: String = ""
     private var lastBattery: Pair<Int, Boolean>? = null
     private var pollTicks: Long = 0
+    private var liveWanted = false
+    private var liveStarting = false
+    private var liveSurface: android.view.Surface? = null
+    private var liveVideo: LiveVideoDecoder? = null
+    private var liveAudioDecoder: LiveAudioDecoder? = null
+    private var liveJob: Job? = null
 
     /** Pointer traffic is high-frequency and must never queue behind polling. */
     private val pointerScope = kotlinx.coroutines.CoroutineScope(
@@ -142,6 +155,9 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
         lastRingId = ""
         lastBattery = null
         pollTicks = 0
+        liveWanted = false
+        liveStarting = false
+        liveSurface = null
         outboxInFlight.clear()
         _state.value = RemoteUiState()
         pointerEvents = Channel(Channel.UNLIMITED)
@@ -194,6 +210,12 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
         p2pServer = null
         p2pPort = 0
         P2pInbox.clear()
+        liveWanted = false
+        liveStarting = false
+        liveJob?.cancel()
+        liveJob = null
+        stopLiveDecoders()
+        liveSurface = null
         lastRingId = ""
         lastBattery = null
         pointerEvents.close()
@@ -321,6 +343,7 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
             applyNotifyActions(active)
             reportBattery(active)
             syncRing(snapshot.ringId)
+            syncLive(active, snapshot)
             if (p2pPort > 0 && pollTicks % 5 == 0L) {
                 withContext(Dispatchers.IO) { runCatching { active.p2pRegister(p2pPort) } }
             }
@@ -732,6 +755,171 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
                 }
                 error is PairingExpiredException -> handleFailure(error)
                 else -> showNotice("Sent $sent of ${entries.size}: ${error.message ?: "failed"}")
+            }
+        }
+    }
+
+    // --- live player video ------------------------------------------------
+
+    /**
+     * The media page became visible: ask the computer to stream the playing
+     * video. If nothing is playing or the player's window cannot be captured
+     * the page keeps showing the artwork; nothing here is an error.
+     */
+    fun startLive() {
+        if (client == null) return
+        if (liveWanted) return
+        liveWanted = true
+        liveJob?.cancel()
+        liveJob = viewModelScope.launch {
+            val active = client ?: return@launch
+            beginLive(active)
+        }
+    }
+
+    private suspend fun beginLive(active: RemoteClient) {
+        if (liveStarting || !liveWanted) return
+        liveStarting = true
+        val started = withContext(Dispatchers.IO) {
+            runCatching { active.liveStart() }.getOrElse { error ->
+                if (error is PairingExpiredException) handleFailure(error)
+                RemoteClient.LiveStart(false)
+            }
+        }
+        liveStarting = false
+        if (!liveWanted) {
+            if (started.ok) withContext(Dispatchers.IO) { runCatching { active.liveStop() } }
+            return
+        }
+        if (!started.ok) {
+            _state.update {
+                it.copy(liveActive = false, liveWidth = 0, liveHeight = 0, liveAudio = false)
+            }
+            return
+        }
+        _state.update {
+            it.copy(
+                liveActive = true,
+                liveWidth = started.width.takeIf { w -> w > 0 } ?: it.liveWidth,
+                liveHeight = started.height.takeIf { h -> h > 0 } ?: it.liveHeight,
+                liveAudio = started.audio,
+            )
+        }
+        startLiveDecoders(active)
+    }
+
+    /** Leaving the media page (or backgrounding the app) ends the stream. */
+    fun stopLive() {
+        val wasWanted = liveWanted
+        liveWanted = false
+        liveJob?.cancel()
+        liveJob = null
+        liveStarting = false
+        stopLiveDecoders()
+        if (_state.value.liveActive || _state.value.liveWidth > 0) {
+            _state.update {
+                it.copy(liveActive = false, liveWidth = 0, liveHeight = 0, liveAudio = false)
+            }
+        }
+        val active = client ?: return
+        if (wasWanted) {
+            viewModelScope.launch(Dispatchers.IO) { runCatching { active.liveStop() } }
+        }
+    }
+
+    /** The video SurfaceView's Surface appeared or is going away. */
+    fun onLiveSurface(surface: android.view.Surface?) {
+        if (surface === liveSurface) return
+        liveSurface = surface
+        if (surface == null) {
+            stopLiveDecoders()
+        } else if (liveWanted && _state.value.liveActive) {
+            client?.let { startLiveDecoders(it) }
+        }
+    }
+
+    private fun startLiveDecoders(active: RemoteClient) {
+        val surface = liveSurface ?: return
+        if (liveVideo != null) return
+        val decoder = LiveVideoDecoder(
+            client = active,
+            surface = surface,
+            onHeader = { width, height, hasAudio ->
+                viewModelScope.launch {
+                    _state.update {
+                        it.copy(
+                            liveWidth = if (width > 0) width else it.liveWidth,
+                            liveHeight = if (height > 0) height else it.liveHeight,
+                            liveAudio = hasAudio,
+                        )
+                    }
+                    if (hasAudio) startLiveAudio(active)
+                }
+            },
+            onEnded = {
+                viewModelScope.launch { onLiveEnded(active) }
+            },
+        )
+        liveVideo = decoder
+        decoder.start()
+        if (_state.value.liveAudio) startLiveAudio(active)
+    }
+
+    private fun startLiveAudio(active: RemoteClient) {
+        if (liveAudioDecoder != null) return
+        val decoder = LiveAudioDecoder(active) { }
+        liveAudioDecoder = decoder
+        decoder.start()
+    }
+
+    private fun stopLiveDecoders() {
+        liveVideo?.stop()
+        liveVideo = null
+        liveAudioDecoder?.stop()
+        liveAudioDecoder = null
+    }
+
+    private suspend fun onLiveEnded(active: RemoteClient) {
+        if (liveVideo == null && liveAudioDecoder == null) return
+        stopLiveDecoders()
+        _state.update {
+            it.copy(liveActive = false, liveWidth = 0, liveHeight = 0, liveAudio = false)
+        }
+        if (!liveWanted) return
+        // The stream dropped while the media page is still open: resume once
+        // after a short pause (the computer may have restarted the capture).
+        delay(1500)
+        if (liveWanted && client === active) beginLive(active)
+    }
+
+    /**
+     * Keeps the live state honest against the computer's view: if the computer
+     * says a session exists for this phone and no decoder is running, attach to
+     * it; if the computer stopped it, drop the decoders and let the artwork
+     * show again until the next media page visit.
+     */
+    private fun syncLive(active: RemoteClient, snapshot: RemoteSnapshot) {
+        if (!liveWanted) return
+        if (snapshot.liveActive) {
+            if (!_state.value.liveActive) {
+                _state.update {
+                    it.copy(
+                        liveActive = true,
+                        liveWidth = snapshot.liveWidth.takeIf { w -> w > 0 } ?: it.liveWidth,
+                        liveHeight = snapshot.liveHeight.takeIf { h -> h > 0 } ?: it.liveHeight,
+                        liveAudio = snapshot.liveAudio,
+                    )
+                }
+            }
+            if (liveSurface != null && liveVideo == null && !liveStarting) {
+                startLiveDecoders(active)
+            }
+        } else if (_state.value.liveActive && liveVideo == null) {
+            // Started but the computer no longer has it and no decoder came up:
+            // give up quietly instead of asking again in a loop.
+            liveWanted = false
+            _state.update {
+                it.copy(liveActive = false, liveWidth = 0, liveHeight = 0, liveAudio = false)
             }
         }
     }

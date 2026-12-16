@@ -505,6 +505,9 @@ private fun App(
         onMarkRead = { key -> NotificationBridge.get()?.markRead(key) },
         onAcceptClipboard = { offer -> viewModel.acceptPendingClipboard(offer) },
         onDeclineClipboard = { offer -> viewModel.declinePendingClipboard(offer) },
+        onLiveStart = { viewModel.startLive() },
+        onLiveStop = { viewModel.stopLive() },
+        onLiveSurface = { surface -> viewModel.onLiveSurface(surface) },
         onUnpair = {
             viewModel.disconnect {
                 PairingStore.clear(context)

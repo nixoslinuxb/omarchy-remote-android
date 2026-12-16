@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -46,6 +47,10 @@ import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import android.view.SurfaceHolder
+import android.view.SurfaceView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -79,6 +84,9 @@ fun RemoteScreen(
     onMarkRead: (String) -> Unit,
     onAcceptClipboard: (PendingClipboard) -> Unit,
     onDeclineClipboard: (PendingClipboard) -> Unit,
+    onLiveStart: () -> Unit,
+    onLiveStop: () -> Unit,
+    onLiveSurface: (android.view.Surface?) -> Unit,
     onUnpair: () -> Unit,
 ) {
     val player = state.player
@@ -89,6 +97,15 @@ fun RemoteScreen(
     // none of them there is nothing to ask.
     val selfId = state.deviceId.ifBlank { pairing.deviceId }
     val otherDevices = state.devices.filter { it.online && it.id != selfId }
+
+    // While the media page is in the foreground and something is playing, the
+    // computer streams that player's window here instead of the still cover.
+    // Leaving the page or backgrounding the app ends the stream.
+    val hasPlayer = state.player != null
+    LifecycleResumeEffect(hasPlayer) {
+        if (hasPlayer) onLiveStart() else onLiveStop()
+        onPauseOrDispose { onLiveStop() }
+    }
     var sendPicker by remember { mutableStateOf("") }
     BackHandler(enabled = sendPicker != "") { sendPicker = "" }
 
@@ -361,7 +378,38 @@ fun RemoteScreen(
                 contentAlignment = Alignment.Center,
             ) {
                 val art = state.artwork
-                if (art != null) {
+                if (state.liveActive) {
+                    // The computer is streaming the playing window's video;
+                    // show it in place of the cover, letterboxed to its shape.
+                    val ratio = if (state.liveWidth > 0 && state.liveHeight > 0)
+                        state.liveWidth.toFloat() / state.liveHeight.toFloat() else 1f
+                    Box(
+                        modifier = Modifier.fillMaxSize().padding(10.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        AndroidView(
+                            factory = { context ->
+                                SurfaceView(context).apply {
+                                    holder.addCallback(object : SurfaceHolder.Callback {
+                                        override fun surfaceCreated(holder: SurfaceHolder) {
+                                            onLiveSurface(holder.surface)
+                                        }
+                                        override fun surfaceChanged(
+                                            holder: SurfaceHolder, format: Int, width: Int, height: Int,
+                                        ) = Unit
+                                        override fun surfaceDestroyed(holder: SurfaceHolder) {
+                                            onLiveSurface(null)
+                                        }
+                                    })
+                                }
+                            },
+                            modifier = (if (ratio >= 1f) Modifier.fillMaxWidth()
+                                else Modifier.fillMaxHeight())
+                                .aspectRatio(ratio)
+                                .clip(RoundedCornerShape(22.dp)),
+                        )
+                    }
+                } else if (art != null) {
                     // Many players (Chromium's YouTube session in particular)
                     // publish a very small thumbnail, so blowing it up to fill a
                     // square both crops the picture and shows the pixels. Fill

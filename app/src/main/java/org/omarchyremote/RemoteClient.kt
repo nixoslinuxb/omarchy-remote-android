@@ -199,6 +199,13 @@ data class RemoteSnapshot(
     val deviceId: String = "",
     /** Set while the computer is asking this phone to ring. */
     val ringId: String = "",
+    /** The computer is streaming the player's live video to this phone. */
+    val liveActive: Boolean = false,
+    /** Video geometry of the live stream, for sizing the video surface. */
+    val liveWidth: Int = 0,
+    val liveHeight: Int = 0,
+    /** The live stream carries the player's audio track too. */
+    val liveAudio: Boolean = false,
 )
 
 /** Any failure that should send the user back to pairing. */
@@ -279,6 +286,15 @@ class RemoteClient(private val pairing: Pairing) {
             }
         }
 
+        val myId = root.optString("deviceId", "")
+        val liveJson = root.optJSONObject("live")
+        val liveInfo = liveJson?.optJSONObject("info")
+        val liveOwner = liveJson?.optString("owner", "").orEmpty()
+        val liveActive = liveJson?.optBoolean("active", false) == true
+        val liveWidth = liveInfo?.optInt("w", 0) ?: 0
+        val liveHeight = liveInfo?.optInt("h", 0) ?: 0
+        val liveAudio = !liveInfo?.optString("audio", "").isNullOrEmpty()
+
         val devices = ArrayList<DeviceChoice>()
         root.optJSONArray("devices")?.let { array ->
             for (i in 0 until array.length()) {
@@ -311,6 +327,10 @@ class RemoteClient(private val pairing: Pairing) {
             devices = devices,
             deviceId = root.optString("deviceId", ""),
             ringId = root.optJSONObject("ring")?.optString("id", "").orEmpty(),
+            liveActive = liveOwner == myId && liveActive,
+            liveWidth = liveWidth,
+            liveHeight = liveHeight,
+            liveAudio = liveAudio,
         )
     }
 
@@ -657,6 +677,65 @@ class RemoteClient(private val pairing: Pairing) {
         runCatching {
             post("/api/mirror", JSONObject().put("action", "control")
                 .put("available", available).toString())
+        }
+    }
+
+    /** Result of asking the computer to start streaming the player's window. */
+    data class LiveStart(val ok: Boolean, val width: Int = 0, val height: Int = 0, val audio: Boolean = false)
+
+    /**
+     * Asks the computer to start streaming the current player's window to this
+     * phone. Returns ok=false when nothing is playing or no player window can be
+     * captured (the media page then simply keeps showing the artwork).
+     */
+    fun liveStart(): LiveStart {
+        return try {
+            val root = JSONObject(
+                postJson("/api/live", JSONObject().put("action", "start").toString())
+            )
+            val info = root.optJSONObject("live")?.optJSONObject("info")
+            LiveStart(
+                ok = root.optBoolean("ok", false),
+                width = info?.optInt("w", 0) ?: 0,
+                height = info?.optInt("h", 0) ?: 0,
+                audio = !info?.optString("audio", "").isNullOrEmpty(),
+            )
+        } catch (error: PairingExpiredException) {
+            throw error
+        } catch (_: Throwable) {
+            LiveStart(false)
+        }
+    }
+
+    /** Stops the live player stream (leaving the media page or pausing live). */
+    fun liveStop() {
+        runCatching { postJson("/api/live", JSONObject().put("action", "stop").toString()) }
+    }
+
+    /** Streams the live player video (header line, then Annex-B H.264 with AUDs). */
+    fun liveVideoStream(register: (Call) -> Unit, read: (okio.BufferedSource) -> Unit) {
+        liveStream("/api/live/video", register, read)
+    }
+
+    /** Streams the live player audio (header line, then ADTS AAC frames). */
+    fun liveAudioStream(register: (Call) -> Unit, read: (okio.BufferedSource) -> Unit) {
+        liveStream("/api/live/audio", register, read)
+    }
+
+    private fun liveStream(path: String, register: (Call) -> Unit, read: (okio.BufferedSource) -> Unit) {
+        val request = Request.Builder()
+            .url(pairing.baseUrl + path)
+            .header("X-Token", pairing.token)
+            .get()
+            .build()
+        val call = streamingClient.newCall(request)
+        register(call)
+        call.execute().use { response ->
+            when {
+                response.code == 401 -> throw PairingExpiredException("Pairing expired")
+                !response.isSuccessful -> throw IllegalStateException("HTTP ${response.code}")
+            }
+            read(response.body.source())
         }
     }
 

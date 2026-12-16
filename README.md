@@ -88,6 +88,13 @@ trackpad with the phone keyboard open.
 - QR-only pairing; there is no manual link entry. The code carries a one-time
   key, and the app trades it for a token of its own — so several phones can be
   paired to one computer, each with its own clipboard, files and messages.
+- **Game second screen**: when a fullscreen game starts on the computer
+  (Steam, Epic/Heroic or a native fullscreen game), the phone switches by
+  itself to a second screen: live **FPS**, **CPU / GPU / RAM / disk** usage and
+  temperatures as liquid-glass cards with original SVG icons, and the
+  computer's volume slider (volume icons mute on long-press). Leaving the game
+  returns to the remote page; the close icon dismisses the dashboard until the
+  game ends. FPS needs MangoHud on the computer.
 - **Live video while playing**: with the media page open and something
   playing, the cover area switches to the **live video of the player's window**
   on the computer. The computer captures the window with `gpu-screen-recorder`,

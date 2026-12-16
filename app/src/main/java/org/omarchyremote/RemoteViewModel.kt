@@ -84,6 +84,12 @@ data class RemoteUiState(
     val liveHeight: Int = 0,
     /** The live stream includes the player's audio track. */
     val liveAudio: Boolean = false,
+    /** A fullscreen game is running on the computer. */
+    val gameActive: Boolean = false,
+    val gameTitle: String = "",
+    val gameClass: String = "",
+    /** Latest health/FPS sample for the game second screen. */
+    val gameStats: GameStats? = null,
 ) {
     /**
      * Other phones that can receive a share right now. When this is non-empty a
@@ -140,6 +146,7 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
     private var liveAudioDecoder: LiveAudioDecoder? = null
     private var liveJob: Job? = null
     private var audioRouteCallback: android.media.AudioDeviceCallback? = null
+    private var gameStatsJob: Job? = null
 
     /** Pointer traffic is high-frequency and must never queue behind polling. */
     private val pointerScope = kotlinx.coroutines.CoroutineScope(
@@ -217,6 +224,8 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
         liveJob = null
         unwatchAudioRoute()
         stopLiveDecoders()
+        gameStatsJob?.cancel()
+        gameStatsJob = null
         liveSurface = null
         lastRingId = ""
         lastBattery = null
@@ -346,6 +355,7 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
             reportBattery(active)
             syncRing(snapshot.ringId)
             syncLive(active, snapshot)
+            syncGame(active, snapshot)
             if (p2pPort > 0 && pollTicks % 5 == 0L) {
                 withContext(Dispatchers.IO) { runCatching { active.p2pRegister(p2pPort) } }
             }
@@ -997,6 +1007,64 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
             liveWanted = false
             _state.update {
                 it.copy(liveActive = false, liveWidth = 0, liveHeight = 0, liveAudio = false)
+            }
+        }
+    }
+
+    // --- game second screen ------------------------------------------------
+
+    /**
+     * Tracks whether a fullscreen game is running. While one is, a separate
+     * one-second loop samples /api/game for usage, temperatures and FPS so the
+     * game dashboard stays live without slowing the main poll.
+     */
+    private fun syncGame(active: RemoteClient, snapshot: RemoteSnapshot) {
+        val previous = _state.value
+        if (snapshot.gameActive != previous.gameActive ||
+            snapshot.gameTitle != previous.gameTitle ||
+            snapshot.gameClass != previous.gameClass
+        ) {
+            _state.update {
+                it.copy(
+                    gameActive = snapshot.gameActive,
+                    gameTitle = snapshot.gameTitle,
+                    gameClass = snapshot.gameClass,
+                )
+            }
+        }
+        if (snapshot.gameActive) {
+            if (gameStatsJob == null || gameStatsJob?.isActive != true) {
+                startGameStatsLoop(active)
+            }
+        } else {
+            gameStatsJob?.cancel()
+            gameStatsJob = null
+            if (previous.gameStats != null) {
+                _state.update { it.copy(gameStats = null) }
+            }
+        }
+    }
+
+    private fun startGameStatsLoop(active: RemoteClient) {
+        gameStatsJob?.cancel()
+        gameStatsJob = viewModelScope.launch {
+            while (isActive && client === active) {
+                val stats = withContext(Dispatchers.IO) {
+                    runCatching { active.gameStats() }.getOrNull()
+                }
+                if (stats != null) {
+                    _state.update {
+                        it.copy(
+                            gameActive = stats.gameActive,
+                            gameTitle = stats.gameTitle.ifBlank {
+                                if (stats.gameActive) it.gameTitle else ""
+                            },
+                            gameStats = stats,
+                        )
+                    }
+                    if (!stats.gameActive) break
+                }
+                delay(1000)
             }
         }
     }

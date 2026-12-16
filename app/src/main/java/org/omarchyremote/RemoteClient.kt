@@ -206,6 +206,30 @@ data class RemoteSnapshot(
     val liveHeight: Int = 0,
     /** The live stream carries the player's audio track too. */
     val liveAudio: Boolean = false,
+    /** A fullscreen game is running on the computer. */
+    val gameActive: Boolean = false,
+    val gameTitle: String = "",
+    val gameClass: String = "",
+)
+
+/** One sample of the computer's health, shown on the game second screen. */
+data class GameStats(
+    val gameActive: Boolean = false,
+    val gameTitle: String = "",
+    val cpuPercent: Float = 0f,
+    val cpuTemp: Float? = null,
+    val gpuPercent: Float? = null,
+    val gpuTemp: Float? = null,
+    val ramPercent: Float = 0f,
+    val ramUsedGb: Float = 0f,
+    val ramTotalGb: Float = 0f,
+    val diskPercent: Float = 0f,
+    val diskUsedGb: Float = 0f,
+    val diskTotalGb: Float = 0f,
+    val diskTemp: Float? = null,
+    val fps: Float? = null,
+    /** MangoHud is installed, so FPS can arrive once the game logs frames. */
+    val fpsReady: Boolean = false,
 )
 
 /** Any failure that should send the user back to pairing. */
@@ -331,6 +355,9 @@ class RemoteClient(private val pairing: Pairing) {
             liveWidth = liveWidth,
             liveHeight = liveHeight,
             liveAudio = liveAudio,
+            gameActive = root.optJSONObject("game")?.optBoolean("active", false) ?: false,
+            gameTitle = root.optJSONObject("game")?.optString("title", "").orEmpty(),
+            gameClass = root.optJSONObject("game")?.optString("class", "").orEmpty(),
         )
     }
 
@@ -477,6 +504,41 @@ class RemoteClient(private val pairing: Pairing) {
 
     fun selectPlayer(id: String) {
         post("/api/player", JSONObject().put("id", id).toString())
+    }
+
+    /**
+     * Detailed health sample for the game second screen: CPU/GPU/RAM/disk
+     * usage and temperatures plus the game's FPS when MangoHud reports it.
+     */
+    fun gameStats(): GameStats {
+        val root = JSONObject(get("/api/game"))
+        val game = root.optJSONObject("game")
+        val cpu = root.optJSONObject("cpu")
+        val gpu = root.optJSONObject("gpu")
+        val ram = root.optJSONObject("ram")
+        val disk = root.optJSONObject("disk")
+        fun optFloatObj(obj: JSONObject?, key: String): Float? {
+            if (obj == null || !obj.has(key) || obj.isNull(key)) return null
+            val value = obj.optDouble(key, Double.NaN)
+            return if (value.isNaN()) null else value.toFloat()
+        }
+        return GameStats(
+            gameActive = game?.optBoolean("active", false) ?: false,
+            gameTitle = game?.optString("title", "").orEmpty(),
+            cpuPercent = optFloatObj(cpu, "percent") ?: 0f,
+            cpuTemp = optFloatObj(cpu, "temp"),
+            gpuPercent = optFloatObj(gpu, "percent"),
+            gpuTemp = optFloatObj(gpu, "temp"),
+            ramPercent = optFloatObj(ram, "percent") ?: 0f,
+            ramUsedGb = optFloatObj(ram, "used") ?: 0f,
+            ramTotalGb = optFloatObj(ram, "total") ?: 0f,
+            diskPercent = optFloatObj(disk, "percent") ?: 0f,
+            diskUsedGb = optFloatObj(disk, "used") ?: 0f,
+            diskTotalGb = optFloatObj(disk, "total") ?: 0f,
+            diskTemp = optFloatObj(disk, "temp"),
+            fps = optFloatObj(root, "fps"),
+            fpsReady = root.optBoolean("fpsReady", false),
+        )
     }
 
     /** Tells the computer to stop serving, so both sides end the session. */

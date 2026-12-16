@@ -86,6 +86,8 @@ fun RemoteScreen(
     onLiveSurface: (android.view.Surface) -> Unit,
     onLiveSurfaceLost: (android.view.Surface) -> Unit,
     onOpenFullscreen: () -> Unit,
+    gameActive: Boolean,
+    onOpenGame: () -> Unit,
     onUnpair: () -> Unit,
 ) {
     val player = state.player
@@ -143,6 +145,40 @@ fun RemoteScreen(
                     size = 40.dp,
                     iconSize = 17.dp,
                 )
+            }
+
+            // --- Game running: way back to the second screen -------------------
+            if (gameActive) {
+                Spacer(Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .glassPanel(RoundedCornerShape(18.dp))
+                        .combinedClickable(onClick = onOpenGame)
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    AssetIcon(
+                        name = "gamepad",
+                        tint = OmarchyForeground,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(Modifier.width(10.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            "Game running",
+                            color = OmarchyForeground,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                        )
+                        Text(
+                            "Open the second screen",
+                            color = OmarchyMuted,
+                            fontSize = 11.sp,
+                        )
+                    }
+                }
             }
 
             // --- Mirror control banner ----------------------------------------

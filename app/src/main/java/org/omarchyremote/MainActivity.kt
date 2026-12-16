@@ -114,6 +114,9 @@ private fun App(
     var showTerminal by remember { mutableStateOf(false) }
     // The live player video opened full screen (media page only).
     var showFullscreen by rememberSaveable { mutableStateOf(false) }
+    // Game second screen: opens by itself when a game starts; a manual close
+    // keeps it away until that game ends (or the next one begins).
+    var gameDismissed by rememberSaveable { mutableStateOf(false) }
     var connecting by remember { mutableStateOf(false) }
     var scanningDone by remember { mutableStateOf<PairingRequest?>(null) }
     var pairingError by remember { mutableStateOf<String?>(null) }
@@ -409,14 +412,35 @@ private fun App(
         return
     }
 
+    LaunchedEffect(state.gameActive) {
+        // A game starting (or ending and a new one starting) reopens the
+        // second screen even if the previous one was dismissed by hand.
+        gameDismissed = false
+    }
+    val gameVisible = state.gameActive && !gameDismissed &&
+        !showTerminal && !showShortcuts && !showMouse && !showFullscreen
+
     // While the media page (or its fullscreen player) is visible and something
     // is playing, the computer streams the player's window here. Leaving those
     // screens or backgrounding the app ends the stream.
     val hasPlayer = state.player != null
-    val mediaVisible = !showTerminal && !showShortcuts && !showMouse
+    val mediaVisible = !showTerminal && !showShortcuts && !showMouse && !gameVisible
     LifecycleResumeEffect(hasPlayer && mediaVisible) {
         if (hasPlayer && mediaVisible) viewModel.startLive() else viewModel.stopLive()
         onPauseOrDispose { viewModel.stopLive() }
+    }
+
+    if (gameVisible) {
+        BackHandler { gameDismissed = true }
+        GameScreen(
+            state = state,
+            onVolumeUp = { viewModel.volume("up") },
+            onVolumeDown = { viewModel.volume("down") },
+            onMute = { viewModel.volume("mute") },
+            onVolumeSet = { viewModel.volume("set", it) },
+            onClose = { gameDismissed = true },
+        )
+        return
     }
 
     // If the computer ends the live stream (the video stopped), leave the
@@ -544,6 +568,8 @@ private fun App(
         onLiveSurface = { surface -> viewModel.onLiveSurface(surface) },
         onLiveSurfaceLost = { surface -> viewModel.onLiveSurfaceLost(surface) },
         onOpenFullscreen = { showFullscreen = true },
+        gameActive = state.gameActive,
+        onOpenGame = { gameDismissed = false },
         onUnpair = {
             viewModel.disconnect {
                 PairingStore.clear(context)

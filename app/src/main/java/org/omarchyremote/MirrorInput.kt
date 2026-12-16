@@ -2,8 +2,11 @@ package org.omarchyremote
 
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.graphics.Path
 import android.os.Build
+import android.os.Bundle
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 
@@ -15,6 +18,11 @@ import android.view.accessibility.AccessibilityNodeInfo
  * gestures system-wide, and set the text of the focused editable field. The
  * user enables it once in Settings; without it the mirror still shows the
  * screen, it just cannot be driven from the computer.
+ *
+ * While enabled the service also watches the clipboard: Android 10+ only lets
+ * the focused app or the keyboard read it, and an enabled accessibility
+ * service is allowed to as well. That is what lets a copy on the phone reach
+ * the mirror window (and vice versa).
  */
 class MirrorInput : AccessibilityService() {
 
@@ -24,6 +32,9 @@ class MirrorInput : AccessibilityService() {
             private set
 
         fun available(): Boolean = instance != null
+
+        /** Clip flag apps set for passwords and OTPs; never mirrored. */
+        private const val SENSITIVE_KEY = "android.content.extra.IS_SENSITIVE"
 
         /** Builds a gesture description; null when the system refuses to inject. */
         private fun gesture(build: GestureDescription.Builder.() -> Unit): GestureDescription =
@@ -61,6 +72,34 @@ class MirrorInput : AccessibilityService() {
         dispatchGesture(
             gesture {
                 addStroke(GestureDescription.StrokeDescription(path, 0, 60))
+            },
+            null,
+            null,
+        )
+    }
+
+    /** Holding a finger still for the system's long-press timeout. */
+    fun longpress(nx: Float, ny: Float) {
+        val size = screen()
+        val path = Path().apply { moveTo(nx * size.x, ny * size.y) }
+        dispatchGesture(
+            gesture {
+                addStroke(GestureDescription.StrokeDescription(path, 0, 650))
+            },
+            null,
+            null,
+        )
+    }
+
+    /** Two taps close enough together for the foreground app to read a double tap. */
+    fun doubletap(nx: Float, ny: Float) {
+        val size = screen()
+        val first = Path().apply { moveTo(nx * size.x, ny * size.y) }
+        val second = Path().apply { moveTo(nx * size.x, ny * size.y) }
+        dispatchGesture(
+            gesture {
+                addStroke(GestureDescription.StrokeDescription(first, 0, 50))
+                addStroke(GestureDescription.StrokeDescription(second, 150, 50))
             },
             null,
             null,
@@ -115,28 +154,64 @@ class MirrorInput : AccessibilityService() {
         )
     }
 
-    /** Keys that the accessibility API can perform without a focused field. */
-    fun key(name: String) {
+    /** Keys and editing actions the accessibility API can perform. */
+    fun key(name: String, shift: Boolean = false) {
         when (name) {
             "back" -> performGlobalAction(GLOBAL_ACTION_BACK)
             "home" -> performGlobalAction(GLOBAL_ACTION_HOME)
             "recents" -> performGlobalAction(GLOBAL_ACTION_RECENTS)
             "notifications" -> performGlobalAction(GLOBAL_ACTION_NOTIFICATIONS)
-            "enter" -> focusedField()?.let { node ->
-                appendText(node, "\n")
+            "copy" -> focusedField()?.performAction(AccessibilityNodeInfo.ACTION_COPY)
+            "cut" -> focusedField()?.performAction(AccessibilityNodeInfo.ACTION_CUT)
+            "paste" -> focusedField()?.performAction(AccessibilityNodeInfo.ACTION_PASTE)
+            "selectall" -> focusedField()?.let { node ->
+                selectRange(node, 0, editableText(node).length)
             }
-            "delete" -> focusedField()?.let { node ->
-                val text = node.text?.toString().orEmpty()
-                if (text.isNotEmpty()) setText(node, text.dropLast(1))
+            "enter" -> focusedField()?.let { insertAtCursor(it, "\n") }
+            "tab" -> focusedField()?.let { insertAtCursor(it, "\t") }
+            "delete" -> focusedField()?.let { deleteAround(it, before = true) }
+            "forwarddelete" -> focusedField()?.let { deleteAround(it, before = false) }
+            "left", "right", "up", "down", "home", "end" -> {
+                val node = focusedField()
+                if (node == null || !moveCursor(node, name, shift)) {
+                    // Outside a text field the arrows act like a viewer scroll:
+                    // up/down swipe the page instead of doing nothing.
+                    if (name == "up") scroll(0.5f, 0.5f, -0.22f)
+                    else if (name == "down") scroll(0.5f, 0.5f, 0.22f)
+                }
             }
-            else -> Unit
+            "pageup" -> scroll(0.5f, 0.5f, -0.38f)
+            "pagedown" -> scroll(0.5f, 0.5f, 0.38f)
         }
     }
 
     /** Types into whatever editable field currently has input focus. */
     fun text(value: String) {
         val node = focusedField() ?: return
-        appendText(node, value)
+        insertAtCursor(node, value)
+    }
+
+    /** Puts the computer's clipboard text on this phone's clipboard. */
+    fun setClipboard(value: String): Boolean {
+        val clipboard = getSystemService(ClipboardManager::class.java) ?: return false
+        return runCatching {
+            clipboard.setPrimaryClip(ClipData.newPlainText("mirror", value))
+            true
+        }.getOrDefault(false)
+    }
+
+    /**
+     * The phone's current clipboard text, or null when it is empty, unreadable
+     * (background access denied) or marked sensitive (passwords, OTPs).
+     */
+    fun clipboardText(): String? {
+        val clipboard = getSystemService(ClipboardManager::class.java) ?: return null
+        return runCatching {
+            val clip = clipboard.primaryClip ?: return null
+            if (clip.description.extras?.getBoolean(SENSITIVE_KEY) == true) return null
+            if (clip.itemCount == 0) return null
+            clip.getItemAt(0).coerceToText(this)?.toString()?.takeIf { it.isNotEmpty() }
+        }.getOrNull()
     }
 
     private fun focusedField(): AccessibilityNodeInfo? {
@@ -145,32 +220,166 @@ class MirrorInput : AccessibilityService() {
         return if (focused != null && focused.isEditable) focused else null
     }
 
-    private fun appendText(node: AccessibilityNodeInfo, value: String) {
-        val current = node.text?.toString().orEmpty()
-        val updated = current + value
-        if (setText(node, updated)) return
+    private fun editableText(node: AccessibilityNodeInfo): String =
+        node.text?.toString().orEmpty()
+
+    /** Selected range, clamped to the current text; unknown positions sit at the end. */
+    private fun selection(node: AccessibilityNodeInfo): Pair<Int, Int> {
+        val length = editableText(node).length
+        var start = node.textSelectionStart
+        var end = node.textSelectionEnd
+        if (start < 0 || start > length) start = length
+        if (end < 0 || end > length) end = length
+        if (start > end) {
+            val swap = start
+            start = end
+            end = swap
+        }
+        return start to end
+    }
+
+    private fun selectRange(node: AccessibilityNodeInfo, start: Int, end: Int): Boolean {
+        val args = Bundle().apply {
+            putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, start)
+            putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, end)
+        }
+        return node.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION, args)
+    }
+
+    private fun insertAtCursor(node: AccessibilityNodeInfo, value: String) {
+        val text = editableText(node)
+        val (start, end) = selection(node)
+        val updated = text.substring(0, start) + value + text.substring(end)
+        val caret = start + value.length
+        if (setText(node, updated, caret)) return
         // Some fields reject ACTION_SET_TEXT but accept paste; put the text on
         // the clipboard and ask the field to paste it.
-        val clipboard = getSystemService(android.content.ClipboardManager::class.java)
-        clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("mirror", value))
+        setClipboard(value)
         node.performAction(AccessibilityNodeInfo.ACTION_PASTE)
     }
 
-    private fun setText(node: AccessibilityNodeInfo, value: String): Boolean {
-        val args = android.os.Bundle().apply {
+    private fun deleteAround(node: AccessibilityNodeInfo, before: Boolean) {
+        val text = editableText(node)
+        val (start, end) = selection(node)
+        val updated: String
+        val caret: Int
+        if (start != end) {
+            updated = text.removeRange(start, end)
+            caret = start
+        } else if (before) {
+            if (start == 0) return
+            updated = text.removeRange(start - 1, start)
+            caret = start - 1
+        } else {
+            if (end >= text.length) return
+            updated = text.removeRange(end, end + 1)
+            caret = end
+        }
+        setText(node, updated, caret)
+    }
+
+    /**
+     * Moves the caret (or extends a selection with Shift) inside the focused
+     * text field. Returns false when the key is not a cursor movement or there
+     * is no field to move in, so the caller can fall back to scrolling.
+     */
+    private fun moveCursor(node: AccessibilityNodeInfo, name: String, shift: Boolean): Boolean {
+        val text = editableText(node)
+        val length = text.length
+        val (start, end) = selection(node)
+        var anchor = start
+        var active = end
+        when (name) {
+            "left" -> {
+                if (!shift && start != end) {
+                    anchor = start
+                    active = start
+                } else if (shift) {
+                    active = (end - 1).coerceAtLeast(0)
+                } else {
+                    anchor = (start - 1).coerceAtLeast(0)
+                    active = anchor
+                }
+            }
+            "right" -> {
+                if (!shift && start != end) {
+                    anchor = end
+                    active = end
+                } else if (shift) {
+                    active = (end + 1).coerceAtMost(length)
+                } else {
+                    anchor = (end + 1).coerceAtMost(length)
+                    active = anchor
+                }
+            }
+            "home" -> {
+                if (shift) {
+                    active = 0
+                } else {
+                    anchor = 0
+                    active = 0
+                }
+            }
+            "end" -> {
+                if (shift) {
+                    active = length
+                } else {
+                    anchor = length
+                    active = length
+                }
+            }
+            "up", "down" -> {
+                val target = verticalPosition(text, if (shift) active else start,
+                    if (name == "up") -1 else 1)
+                if (shift) {
+                    active = target
+                } else {
+                    anchor = target
+                    active = target
+                }
+            }
+            else -> return false
+        }
+        val low = minOf(anchor, active)
+        val high = maxOf(anchor, active)
+        selectRange(node, low, high)
+        return true
+    }
+
+    /** One line up or down, keeping the column where the line is long enough. */
+    private fun verticalPosition(text: String, position: Int, delta: Int): Int {
+        val length = text.length
+        val clamped = position.coerceIn(0, length)
+        val lineStart = text.lastIndexOf('\n', (clamped - 1).coerceAtLeast(0))
+            .let { if (clamped == 0) 0 else it + 1 }
+        val lineEnd = text.indexOf('\n', clamped).let { if (it < 0) length else it }
+        val column = clamped - lineStart
+        if (delta < 0) {
+            if (lineStart == 0) return 0
+            val previousEnd = lineStart - 1
+            val previousStart = text.lastIndexOf('\n', (previousEnd - 1).coerceAtLeast(0))
+                .let { if (previousEnd == 0) 0 else it + 1 }
+            return (previousStart + column).coerceAtMost(previousEnd)
+        }
+        if (lineEnd >= length) return length
+        val nextStart = lineEnd + 1
+        val nextEnd = text.indexOf('\n', nextStart).let { if (it < 0) length else it }
+        return (nextStart + column).coerceAtMost(nextEnd)
+    }
+
+    private fun setText(node: AccessibilityNodeInfo, value: String, caret: Int = value.length): Boolean {
+        val args = Bundle().apply {
             putCharSequence(
                 AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,
                 value,
             )
         }
         if (!node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) return false
-        // Move the caret to the end so the next character lands after this one.
+        // Move the caret where the edit expects it so the next character lands
+        // in the right place.
         val refreshed = node.refresh()
         if (Build.VERSION.SDK_INT >= 36 && refreshed) {
-            node.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION, android.os.Bundle().apply {
-                putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, value.length)
-                putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, value.length)
-            })
+            selectRange(node, caret, caret)
         }
         return true
     }

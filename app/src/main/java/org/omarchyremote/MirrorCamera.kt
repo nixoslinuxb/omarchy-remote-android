@@ -484,7 +484,7 @@ class MirrorCamera(
         while (!stopped) {
             val chunk = queue.poll(50, TimeUnit.MILLISECONDS) ?: continue
             sink.write(chunk)
-            var budget = 64 * 1024 - chunk.size
+            var budget = 32 * 1024 - chunk.size
             while (budget > 0) {
                 val next = queue.poll() ?: break
                 sink.write(next)

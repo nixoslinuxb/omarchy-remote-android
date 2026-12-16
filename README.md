@@ -49,10 +49,16 @@ trackpad with the phone keyboard open.
   which one the remote drives
 - **Screen mirror**: when the computer's mirror window opens, the phone asks for
   the system's screen-capture consent once and streams its own screen over the
-  paired connection; the computer shows it and can tap, swipe and type on it.
-  No USB cable, adb or scrcpy is involved. Control needs the included
-  accessibility service, which the app offers to enable; without it the mirror
-  is view-only. Stopping from the phone's notification closes the window.
+  paired connection; the computer shows it and can tap, long-press, swipe,
+  double-tap and type on it, with right click as Back and middle click as Home.
+  Arrows, Home/End, Page Up/Down, Tab, forward Delete and Ctrl+C/X/V/A act on
+  the focused field; outside a field the arrow keys scroll. **Screen off**
+  (Ctrl+O in the window) turns the phone's display panel dark while mirroring
+  keeps running on the computer. While a mirror is open the clipboard syncs
+  both ways (clips marked sensitive are skipped). No USB cable, adb or scrcpy
+  is involved. Control needs the included accessibility service, which the app
+  offers to enable; without it the mirror is view-only. Stopping from the
+  phone's notification closes the window.
 - **Messaging notifications**: forwarded from the phone, with a reply action and
   a mark-as-read action. The forwarded card carries `canReply`/`canRead`, so the
   computer only offers the actions the notification actually supports (a
@@ -151,6 +157,7 @@ parts of CameraX:
 | ZXing core | Apache-2.0 |
 | Guava / AutoValue annotations (transitive) | Apache-2.0 |
 | jspecify (transitive) | Apache-2.0 |
+| HiddenApiBypass (LSPosed) | Apache-2.0 |
 
 No proprietary or closed-source package is used. Icons are original SVGs
 authored for this project, so no third-party icon licence applies.

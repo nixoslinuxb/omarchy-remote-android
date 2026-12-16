@@ -315,6 +315,9 @@ class MirrorService : Service() {
         keepProjection: Boolean = false,
     ) {
         streamingSource = ""
+        // Never leave the panel dark after the mirror ends; the screen-off
+        // toggle only exists for the duration of a mirror.
+        if (ScreenPower.isOff) ScreenPower.set(true)
         val wasStreaming = (engine != null || camera != null)
         camera?.stop()
         camera = null
@@ -439,9 +442,13 @@ private class MirrorEngine(
 
     private var audio: MirrorAudio? = null
 
+    @Volatile
+    private var lastClipboard: String? = null
+
     private val codecThread = mirrorThread("mirror-codec") { drainLoop() }
     private val uploadThread = mirrorThread("mirror-upload") { uploadLoop() }
     private val readerThread = mirrorThread("mirror-reader") { inputLoop() }
+    private val clipboardThread = mirrorThread("mirror-clipboard") { clipboardLoop() }
 
     @Volatile
     private var alive = false
@@ -473,6 +480,7 @@ private class MirrorEngine(
         codecThread.start()
         uploadThread.start()
         readerThread.start()
+        clipboardThread.start()
         watchRotation()
     }
 
@@ -515,6 +523,35 @@ private class MirrorEngine(
         codecThread.interrupt()
         uploadThread.interrupt()
         readerThread.interrupt()
+        clipboardThread.interrupt()
+        if (ScreenPower.isOff) ScreenPower.set(true)
+    }
+
+    /**
+     * Mirrors clipboard changes made on the phone back to the computer while a
+     * screen mirror is open. Reading the clipboard in the background needs the
+     * enabled accessibility service; without it this quietly does nothing.
+     */
+    private fun clipboardLoop() {
+        while (!stopped) {
+            val injector = MirrorInput.instance
+            if (injector == null) {
+                Thread.sleep(1_000)
+                continue
+            }
+            val text = injector.clipboardText()
+            if (text != null) {
+                if (lastClipboard == null) {
+                    // Start from what is already there; only changes cross.
+                    lastClipboard = text
+                } else if (text.isNotEmpty() && text != lastClipboard) {
+                    lastClipboard = text
+                    runCatching { client.sendMirrorClipboard(text) }
+                        .onFailure { Log.w(TAG, "clipboard upload failed: ${it.message}") }
+                }
+            }
+            Thread.sleep(700)
+        }
     }
 
     private fun screenSize(): Point {
@@ -566,27 +603,41 @@ private class MirrorEngine(
         val (created, selectedMime) = pickEncoder()
         mime = selectedMime
         codecName = created.name
-        val format = MediaFormat.createVideoFormat(mime, target.x, target.y).apply {
-            setInteger(
-                MediaFormat.KEY_COLOR_FORMAT,
-                MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface,
-            )
-            setInteger(MediaFormat.KEY_BIT_RATE, bitrate)
-            setInteger(MediaFormat.KEY_FRAME_RATE, fps)
-            // Give the encoder headroom to absorb a burst instead of dropping to
-            // a lower rate the moment the picture moves.
-            setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, I_FRAME_SECONDS)
-            setInteger(
-                MediaFormat.KEY_BITRATE_MODE,
-                MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_VBR,
-            )
-            // A still screen must not stall the decoder waiting for a frame.
-            setLong(MediaFormat.KEY_REPEAT_PREVIOUS_FRAME_AFTER, 200_000)
-            // Repeat SPS/PPS/VPS in front of every keyframe so a decoder that
-            // joins late, or one that lost a packet, can resynchronise.
-            setInteger(MediaFormat.KEY_PREPEND_HEADER_TO_SYNC_FRAMES, 1)
+        fun buildFormat(lowLatency: Boolean): MediaFormat =
+            MediaFormat.createVideoFormat(mime, target.x, target.y).apply {
+                setInteger(
+                    MediaFormat.KEY_COLOR_FORMAT,
+                    MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface,
+                )
+                setInteger(MediaFormat.KEY_BIT_RATE, bitrate)
+                setInteger(MediaFormat.KEY_FRAME_RATE, fps)
+                // Give the encoder headroom to absorb a burst instead of dropping
+                // to a lower rate the moment the picture moves.
+                setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, I_FRAME_SECONDS)
+                setInteger(
+                    MediaFormat.KEY_BITRATE_MODE,
+                    MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_VBR,
+                )
+                // A still screen must not stall the decoder waiting for a frame.
+                setLong(MediaFormat.KEY_REPEAT_PREVIOUS_FRAME_AFTER, 200_000)
+                // Repeat SPS/PPS/VPS in front of every keyframe so a decoder that
+                // joins late, or one that lost a packet, can resynchronise.
+                setInteger(MediaFormat.KEY_PREPEND_HEADER_TO_SYNC_FRAMES, 1)
+                // Realtime priority; B-frames are disabled below when allowed,
+                // because reordering them adds frames of latency before a picture
+                // can be sent.
+                runCatching { setInteger(MediaFormat.KEY_PRIORITY, 0) }
+                if (lowLatency) runCatching { setInteger(MediaFormat.KEY_MAX_B_FRAMES, 0) }
+            }
+        try {
+            created.configure(buildFormat(lowLatency = true), null, null,
+                MediaCodec.CONFIGURE_FLAG_ENCODE)
+        } catch (error: Exception) {
+            // Some encoders reject max-b-frames; the base format still works.
+            Log.i(TAG, "encoder refused low-latency format: ${error.message}")
+            created.configure(buildFormat(lowLatency = false), null, null,
+                MediaCodec.CONFIGURE_FLAG_ENCODE)
         }
-        created.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
         val surface = created.createInputSurface()
         created.start()
         Log.i(TAG, "encoder $codecName mime=$mime ${target.x}x${target.y}")
@@ -715,7 +766,10 @@ private class MirrorEngine(
         while (!stopped) {
             val chunk = queue.poll(50, TimeUnit.MILLISECONDS) ?: continue
             sink.write(chunk)
-            var budget = 64 * 1024 - chunk.size
+            // ~32 KiB per flush is about 16 ms at the mirror's bitrate: one
+            // TLS record still carries several frames, without adding a full
+            // 64 KiB window of latency.
+            var budget = 32 * 1024 - chunk.size
             while (budget > 0) {
                 val next = queue.poll() ?: break
                 sink.write(next)
@@ -745,6 +799,14 @@ private class MirrorEngine(
             val line = source.readUtf8Line() ?: break
             if (line.isBlank()) continue
             val event = runCatching { JSONObject(line) }.getOrNull() ?: continue
+            val type = event.optString("t")
+            // Screen power does not go through the accessibility service: it is
+            // a display control on this service, so it works even in view-only
+            // mirroring.
+            if (type == "screen") {
+                ScreenPower.set(event.optBoolean("on", true))
+                continue
+            }
             val injector = MirrorInput.instance
             if (injector == null) {
                 // Say it once per stream instead of dropping input silently.
@@ -753,8 +815,16 @@ private class MirrorEngine(
                 }
                 continue
             }
-            when (event.optString("t")) {
+            when (type) {
                 "tap" -> injector.tap(
+                    event.optDouble("x", .5).toFloat(),
+                    event.optDouble("y", .5).toFloat(),
+                )
+                "longpress" -> injector.longpress(
+                    event.optDouble("x", .5).toFloat(),
+                    event.optDouble("y", .5).toFloat(),
+                )
+                "doubletap" -> injector.doubletap(
                     event.optDouble("x", .5).toFloat(),
                     event.optDouble("y", .5).toFloat(),
                 )
@@ -771,7 +841,11 @@ private class MirrorEngine(
                     event.optDouble("dy", 0.2).toFloat(),
                 )
                 "text" -> injector.text(event.optString("v"))
-                "key" -> injector.key(event.optString("v"))
+                "key" -> injector.key(
+                    event.optString("v"),
+                    event.optBoolean("shift", false),
+                )
+                "clipboard" -> injector.setClipboard(event.optString("v"))
             }
         }
     }

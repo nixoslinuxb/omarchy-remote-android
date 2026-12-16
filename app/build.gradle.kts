@@ -70,8 +70,8 @@ android {
         applicationId = "org.omarchyremote"
         minSdk = 36
         targetSdk = 36
-        versionCode = 11
-        versionName = "1.1.7"
+        versionCode = 12
+        versionName = "1.1.8"
     }
 
     signingConfigs {
@@ -138,6 +138,9 @@ dependencies {
     implementation("io.coil-kt.coil3:coil-svg:3.5.0")
 
     implementation("com.squareup.okhttp3:okhttp:5.2.1")
+    // Exempts SurfaceControl from the hidden-API blocklist so the mirror can
+    // switch the display panel off (scrcpy's --turn-screen-off). Apache-2.0.
+    implementation("org.lsposed.hiddenapibypass:hiddenapibypass:6.1")
     implementation("com.google.zxing:core:3.5.3")
 
     val camerax = "1.5.1"

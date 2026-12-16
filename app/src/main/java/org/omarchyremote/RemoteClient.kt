@@ -647,6 +647,11 @@ class RemoteClient(private val pairing: Pairing) {
         }
     }
 
+    /** Shares this phone's clipboard with the open mirror window. */
+    fun sendMirrorClipboard(text: String) {
+        post("/api/mirror/clipboard", JSONObject().put("text", text).toString())
+    }
+
     /** Tells the computer whether this phone can inject input for the mirror. */
     fun reportMirrorControl(available: Boolean) {
         runCatching {
@@ -838,6 +843,9 @@ class RemoteClient(private val pairing: Pairing) {
                 // origin; the pinned certificate is the only allowed server.
                 .followRedirects(false)
                 .followSslRedirects(false)
+                // Nagle + delayed ACK can hold a small flushed frame back for
+                // tens of milliseconds; the mirror stream is latency-sensitive.
+                .socketFactory(NoDelaySocketFactory)
                 .connectTimeout(5, TimeUnit.SECONDS)
                 .readTimeout(8, TimeUnit.SECONDS)
                 .build()
@@ -899,6 +907,21 @@ class RemoteClient(private val pairing: Pairing) {
  * Trusts exactly one certificate: the one whose SHA-256 fingerprint came from
  * the QR code. This is certificate pinning without a CA.
  */
+/**
+ * Plain sockets with TCP_NODELAY. OkHttp only calls createSocket() and then
+ * connects the socket itself, so the address-taking overloads are unused but
+ * must still exist.
+ */
+private object NoDelaySocketFactory : javax.net.SocketFactory() {
+    private fun fresh(): java.net.Socket = java.net.Socket().apply { tcpNoDelay = true }
+
+    override fun createSocket(): java.net.Socket = fresh()
+    override fun createSocket(host: String?, port: Int): java.net.Socket = fresh()
+    override fun createSocket(host: String?, port: Int, localHost: java.net.InetAddress?, localPort: Int): java.net.Socket = fresh()
+    override fun createSocket(host: java.net.InetAddress?, port: Int): java.net.Socket = fresh()
+    override fun createSocket(address: java.net.InetAddress?, port: Int, localAddress: java.net.InetAddress?, localPort: Int): java.net.Socket = fresh()
+}
+
 private class FingerprintTrustManager(private val expected: String) : X509TrustManager {
 
     override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?) {

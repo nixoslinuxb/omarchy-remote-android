@@ -190,6 +190,8 @@ class P2pServer(
         private const val MAX_HEADER_BYTES = 32 * 1024
         private const val MAX_JSON_BODY = 1024 * 1024
         private const val MAX_FILE_BYTES = 2L * 1024 * 1024 * 1024
+        private const val MAX_FS_CHUNK = 16 * 1024 * 1024
+        private const val MAX_FS_PUT = 8L * 1024 * 1024 * 1024
         private const val VERIFY_CACHE_MS = 120_000L
     }
 
@@ -281,11 +283,27 @@ class P2pServer(
         }
         val identity = identityFor(headers["x-p2p-token"].orEmpty())
             ?: return sendJson(output, 403, JSONObject().put("error", "invalid token"))
+        // The file browser (read and write) is only for the paired computer
+        // that holds the host browse token; a phone-to-phone token keeps to
+        // the clipboard and Downloads/OmarchyRemote delivery endpoints.
+        if (route.startsWith("/p2p/fs/") && identity.from != "local") {
+            return sendJson(output, 403, JSONObject().put("error", "host only"))
+        }
+        if (route.startsWith("/p2p/fs/") && !PhoneFiles.hasAccess()) {
+            TransferNotifier.filesAsked(context, identity.fromName.ifBlank { "The computer" })
+            return sendJson(output, 403, JSONObject().put("error", "permission"))
+        }
         when {
             method == "POST" && route == "/p2p/clipboard" -> handleClipboard(input, output, headers, identity)
             method == "POST" && route == "/p2p/file" -> handleFile(input, output, target, headers, identity)
             method == "GET" && route == "/p2p/fs/list" -> handleFsList(output, target, identity)
             method == "GET" && route == "/p2p/fs/get" -> handleFsGet(output, target, identity)
+            method == "POST" && route == "/p2p/fs/put" -> handleFsPut(input, output, target, headers)
+            method == "POST" && route == "/p2p/fs/write" -> handleFsWrite(input, output, target, headers)
+            method == "POST" && route == "/p2p/fs/mkdir" -> handleFsMkdir(output, target)
+            method == "POST" && route == "/p2p/fs/truncate" -> handleFsTruncate(output, target)
+            method == "POST" && route == "/p2p/fs/rename" -> handleFsRename(output, target)
+            method == "POST" && route == "/p2p/fs/delete" -> handleFsDelete(output, target)
             else -> sendJson(output, 404, JSONObject().put("error", "not found"))
         }
     }
@@ -367,6 +385,7 @@ class P2pServer(
         return false
     }
 
+
     private fun handleFsList(output: OutputStream, target: String, identity: P2pIdentity) {
         if (!requireFileAccess(output, identity)) return
         val path = queryParam(target, "path")
@@ -412,6 +431,69 @@ class P2pServer(
         } catch (error: Throwable) {
             Log.w(TAG, "fs get failed: ${error.message}")
         }
+    }
+
+    private fun fsReply(output: OutputStream, result: JSONObject) {
+        if (result.has("error")) {
+            val code = when {
+                result.optString("error") == "not found" -> 404
+                result.optString("error") == "denied" -> 403
+                else -> 400
+            }
+            sendJson(output, code, result)
+        } else {
+            sendJson(output, 200, result)
+        }
+    }
+
+    private fun handleFsPut(
+        input: InputStream,
+        output: OutputStream,
+        target: String,
+        headers: Map<String, String>,
+    ) {
+        val length = headers["content-length"]?.toLongOrNull() ?: -1L
+        if (length < 0) return sendJson(output, 411, JSONObject().put("error", "length required"))
+        if (length > MAX_FS_PUT) return sendJson(output, 413, JSONObject().put("error", "file too large"))
+        val path = queryParam(target, "path")
+        val result = PhoneFiles.putStream(path, LimitedInputStream(input, length), length)
+        fsReply(output, result)
+    }
+
+    private fun handleFsWrite(
+        input: InputStream,
+        output: OutputStream,
+        target: String,
+        headers: Map<String, String>,
+    ) {
+        val length = headers["content-length"]?.toLongOrNull() ?: -1L
+        if (length < 0 || length > MAX_FS_CHUNK) {
+            return sendJson(output, 413, JSONObject().put("error", "chunk too large"))
+        }
+        val offset = queryParam(target, "offset").toLongOrNull() ?: 0L
+        val truncate = queryParam(target, "truncate") == "1"
+        val bytes = readExactly(input, length.toInt())
+            ?: return sendJson(output, 400, JSONObject().put("error", "truncated"))
+        val result = PhoneFiles.writeAt(queryParam(target, "path"), offset, bytes, bytes.size, truncate)
+        fsReply(output, result)
+    }
+
+    private fun handleFsMkdir(output: OutputStream, target: String) {
+        fsReply(output, PhoneFiles.create(queryParam(target, "path"), dir = true))
+    }
+
+    private fun handleFsTruncate(output: OutputStream, target: String) {
+        val size = queryParam(target, "size").toLongOrNull() ?: -1L
+        fsReply(output, PhoneFiles.truncate(queryParam(target, "path"), size))
+    }
+
+    private fun handleFsRename(output: OutputStream, target: String) {
+        fsReply(output, PhoneFiles.rename(queryParam(target, "from"), queryParam(target, "to")))
+    }
+
+    private fun handleFsDelete(output: OutputStream, target: String) {
+        val dir = queryParam(target, "dir") == "1"
+        fsReply(output, PhoneFiles.delete(queryParam(target, "path"), dir))
     }
 
     private fun sanitizeName(raw: String): String {

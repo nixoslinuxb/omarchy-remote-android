@@ -117,13 +117,17 @@ trackpad with the phone keyboard open.
   ends the stream; if the player window is not visible on the computer the page
   keeps showing the artwork.
 - Album art, title, artist, album, live playback state
-- **Browse phone files from the computer**: when the computer opens its Phone
-  Files window, Android's **all files access** grant is needed; the app shows a
-  **Share phone files** card whose button opens the system screen to allow it
-  (and a notification says so when the computer asks before it is granted).
-  The computer then lists the phone's shared storage and copies files or whole
-  folders to itself. Access is read-only, only over the paired TLS connection,
-  and can be turned off at any time from Android settings.
+- **Browse phone files from the computer**: when the computer opens a phone's
+  files (its Phone Files window or the mounted `~/Phones/<phone>` folder),
+  Android's **all files access** grant is needed; the app shows a **Share
+  phone files** card whose button opens the system screen to allow it (and a
+  notification says so when the computer asks before it is granted). The
+  computer then lists the phone's shared storage, copies files or whole folders
+  to itself, and can copy files and folders from the computer into the folder
+  it is viewing (and create, rename or delete items there). Copies land via a
+  hidden temporary file moved into place; only the paired computer can use
+  these routes. Access is only over the paired TLS connection and can be turned
+  off at any time from Android settings.
 - **Send clipboard**: one tap copies the phone clipboard onto the computer. When
   another phone is connected, a small sheet first asks which device it should go
   to: the computer, or one of the other connected phones. Sent to another phone

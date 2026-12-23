@@ -297,7 +297,7 @@ class P2pServer(
             method == "POST" && route == "/p2p/clipboard" -> handleClipboard(input, output, headers, identity)
             method == "POST" && route == "/p2p/file" -> handleFile(input, output, target, headers, identity)
             method == "GET" && route == "/p2p/fs/list" -> handleFsList(output, target, identity)
-            method == "GET" && route == "/p2p/fs/get" -> handleFsGet(output, target, identity)
+            method == "GET" && route == "/p2p/fs/get" -> handleFsGet(output, target, headers, identity)
             method == "POST" && route == "/p2p/fs/put" -> handleFsPut(input, output, target, headers)
             method == "POST" && route == "/p2p/fs/write" -> handleFsWrite(input, output, target, headers)
             method == "POST" && route == "/p2p/fs/mkdir" -> handleFsMkdir(output, target)
@@ -399,7 +399,7 @@ class P2pServer(
         sendJson(output, 200, result)
     }
 
-    private fun handleFsGet(output: OutputStream, target: String, identity: P2pIdentity) {
+    private fun handleFsGet(output: OutputStream, target: String, headers: Map<String, String>, identity: P2pIdentity) {
         if (!requireFileAccess(output, identity)) return
         val path = queryParam(target, "path")
         val file = PhoneFiles.resolve(path)
@@ -410,18 +410,57 @@ class P2pServer(
             return
         }
         val length = file.length()
-        val head = "HTTP/1.1 200 OK\r\n" +
-            "Content-Type: application/octet-stream\r\n" +
-            "Content-Length: $length\r\n" +
-            "Connection: close\r\n\r\n"
+        // A download that was interrupted resumes with Range: bytes=<offset>-.
+        var start = 0L
+        var partial = false
+        val rangeHeader = headers["range"]?.trim().orEmpty()
+        if (rangeHeader.lowercase().startsWith("bytes=")) {
+            val spec = rangeHeader.substring(6).substringBefore(',').trim()
+            if (spec.endsWith("-")) {
+                val offset = spec.dropLast(1).trim().toLongOrNull()
+                if (offset == null) return sendJson(output, 416, JSONObject().put("error", "bad range"))
+                if (offset > 0) {
+                    start = offset
+                    partial = true
+                }
+            }
+        }
+        if (start >= length && length > 0) {
+            return sendJson(output, 416, JSONObject().put("error", "range not satisfiable")
+                .put("size", length))
+        }
+        val remaining = length - start
+        val head = if (partial) {
+            "HTTP/1.1 206 Partial Content\r\n" +
+                "Content-Type: application/octet-stream\r\n" +
+                "Content-Range: bytes $start-${length - 1}/$length\r\n" +
+                "Content-Length: $remaining\r\n" +
+                "Accept-Ranges: bytes\r\n" +
+                "Connection: close\r\n\r\n"
+        } else {
+            "HTTP/1.1 200 OK\r\n" +
+                "Content-Type: application/octet-stream\r\n" +
+                "Content-Length: $length\r\n" +
+                "Accept-Ranges: bytes\r\n" +
+                "Connection: close\r\n\r\n"
+        }
         try {
             output.write(head.toByteArray(Charsets.ISO_8859_1))
-            file.inputStream().use { input ->
+            file.inputStream().use { stream ->
+                if (start > 0) {
+                    var skipped = 0L
+                    while (skipped < start) {
+                        val step = stream.skip(start - skipped)
+                        if (step <= 0) break
+                        skipped += step
+                    }
+                    if (skipped < start) return
+                }
                 val buffer = ByteArray(65536)
                 var sent = 0L
-                while (sent < length) {
-                    val want = minOf(buffer.size.toLong(), length - sent).toInt()
-                    val read = input.read(buffer, 0, want)
+                while (sent < remaining) {
+                    val want = minOf(buffer.size.toLong(), remaining - sent).toInt()
+                    val read = stream.read(buffer, 0, want)
                     if (read <= 0) break
                     output.write(buffer, 0, read)
                     sent += read

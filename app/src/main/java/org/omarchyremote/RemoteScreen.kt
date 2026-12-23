@@ -91,6 +91,8 @@ fun RemoteScreen(
     onUnpair: () -> Unit,
     filesAccess: Boolean = true,
     onOpenFilesAccess: () -> Unit = {},
+    onOpenPresent: () -> Unit = {},
+    onDismissDesktopNotification: (String) -> Unit = {},
 ) {
     val player = state.player
     var replyTo by remember { mutableStateOf<String?>(null) }
@@ -711,6 +713,14 @@ fun RemoteScreen(
                     size = 46.dp,
                     iconSize = 19.dp,
                 )
+                Spacer(Modifier.width(10.dp))
+                GlassIconButton(
+                    icon = "present",
+                    contentDescription = "Lock computer and presentation mode",
+                    onClick = onOpenPresent,
+                    size = 46.dp,
+                    iconSize = 19.dp,
+                )
             }
 
             // --- Share phone files with the computer ---------------------------
@@ -781,6 +791,65 @@ fun RemoteScreen(
                         },
                         onRead = { onMarkRead(item.key) },
                     )
+                    Spacer(Modifier.height(6.dp))
+                }
+            }
+
+            // --- Notifications from the computer --------------------------------
+            if (state.desktopNotifications.isNotEmpty()) {
+                Spacer(Modifier.height(16.dp))
+                Text(
+                    "COMPUTER",
+                    color = OmarchyMuted,
+                    fontSize = 11.sp,
+                    letterSpacing = 1.2.sp,
+                )
+                Spacer(Modifier.height(6.dp))
+                state.desktopNotifications.asReversed().forEach { item ->
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .glassPanel(RoundedCornerShape(18.dp))
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    text = item.title.ifBlank { item.app },
+                                    color = OmarchyForeground,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = item.app,
+                                    color = OmarchyMuted,
+                                    fontSize = 11.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            GlassIconButton(
+                                icon = "close",
+                                contentDescription = "Dismiss notification",
+                                onClick = { onDismissDesktopNotification(item.id) },
+                                size = 34.dp,
+                                iconSize = 13.dp,
+                            )
+                        }
+                        if (item.text.isNotBlank()) {
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = item.text,
+                                color = OmarchyMuted,
+                                fontSize = 12.sp,
+                                maxLines = 3,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
                     Spacer(Modifier.height(6.dp))
                 }
             }

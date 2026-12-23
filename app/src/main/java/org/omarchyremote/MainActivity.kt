@@ -112,6 +112,7 @@ private fun App(
     var showMouse by remember { mutableStateOf(false) }
     var showShortcuts by remember { mutableStateOf(false) }
     var showTerminal by remember { mutableStateOf(false) }
+    var showPresent by remember { mutableStateOf(false) }
     // The live player video opened full screen (media page only).
     var showFullscreen by rememberSaveable { mutableStateOf(false) }
     // Game second screen: opens by itself when a game starts; a manual close
@@ -424,13 +425,13 @@ private fun App(
         gameDismissed = false
     }
     val gameVisible = state.gameActive && !gameDismissed &&
-        !showTerminal && !showShortcuts && !showMouse && !showFullscreen
+        !showTerminal && !showShortcuts && !showMouse && !showFullscreen && !showPresent
 
     // While the media page (or its fullscreen player) is visible and something
     // is playing, the computer streams the player's window here. Leaving those
     // screens or backgrounding the app ends the stream.
     val hasPlayer = state.player != null
-    val mediaVisible = !showTerminal && !showShortcuts && !showMouse && !gameVisible
+    val mediaVisible = !showTerminal && !showShortcuts && !showMouse && !showPresent && !gameVisible
     LifecycleResumeEffect(hasPlayer && mediaVisible) {
         if (hasPlayer && mediaVisible) viewModel.startLive() else viewModel.stopLive()
         onPauseOrDispose { viewModel.stopLive() }
@@ -444,7 +445,18 @@ private fun App(
             onVolumeDown = { viewModel.volume("down") },
             onMute = { viewModel.volume("mute") },
             onVolumeSet = { viewModel.volume("set", it) },
+            onSaveClip = { viewModel.saveGameClip() },
             onClose = { gameDismissed = true },
+        )
+        return
+    }
+
+    if (showPresent) {
+        BackHandler { showPresent = false }
+        PresentScreen(
+            state = state,
+            onPresent = { action, value -> viewModel.present(action, value) },
+            onClose = { showPresent = false },
         )
         return
     }
@@ -587,6 +599,8 @@ private fun App(
         },
         filesAccess = filesAccess,
         onOpenFilesAccess = { PhoneFiles.openSettings(context) },
+        onOpenPresent = { showPresent = true },
+        onDismissDesktopNotification = { id -> viewModel.dismissDesktopNotification(id) },
     )
 
     // First-run nudge toward the notification listener permission.

@@ -128,6 +128,21 @@ trackpad with the phone keyboard open.
   hidden temporary file moved into place; only the paired computer can use
   these routes. Access is only over the paired TLS connection and can be turned
   off at any time from Android settings.
+- **Lock and presentation**: the **present** button opens a page to lock the
+  computer, start presentation mode, advance slides (previous / next), blank
+  the computer's screen or show a laser pointer that follows the mouse.
+- **Notifications from the computer**: recent desktop notifications appear
+  under **COMPUTER** on the remote page, newest first, each with a dismiss
+  button. Incoming calls are forwarded to the computer with the phone's own
+  Answer / Decline buttons, so a call can be handled from the bar.
+- **Instant game clips**: the second screen shows a clip button while a game is
+  running; it saves the last 30 seconds to the computer's `~/Videos/Game Clips`
+  (needs `gpu-screen-recorder` on the computer). The FPS card graphs the last
+  ~90 seconds.
+- **Resumable transfers**: a file sent from the computer resumes after a
+  dropped connection from the byte it reached instead of starting over, and
+  retries automatically with a "paused — retrying" notification showing the
+  progress.
 - **Send clipboard**: one tap copies the phone clipboard onto the computer. When
   another phone is connected, a small sheet first asks which device it should go
   to: the computer, or one of the other connected phones. Sent to another phone

@@ -94,6 +94,10 @@ data class RemoteUiState(
     val gameClass: String = "",
     /** Latest health/FPS sample for the game second screen. */
     val gameStats: GameStats? = null,
+    /** Lock / presentation state of the computer. */
+    val presentation: PresentationState = PresentationState(),
+    /** Recent notifications from the computer. */
+    val desktopNotifications: List<DesktopNotification> = emptyList(),
 ) {
     /**
      * Other phones that can receive a share right now. When this is non-empty a
@@ -128,6 +132,9 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
     private var typingJob: Job? = null
     private var pointerEvents = Channel<PointerEvent>(Channel.UNLIMITED)
     private var typingEvents = Channel<TypedEvent>(Channel.UNLIMITED)
+    /** item id -> elapsedRealtime when a failed transfer may be retried. */
+    private val outboxRetryAt = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    private val outboxFailures = java.util.concurrent.ConcurrentHashMap<String, Int>()
     private val outboxInFlight = Collections.newSetFromMap(
         ConcurrentHashMap<String, Boolean>()
     )
@@ -172,6 +179,8 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
         liveStarting = false
         liveSurface = null
         outboxInFlight.clear()
+        outboxRetryAt.clear()
+        outboxFailures.clear()
         _state.value = RemoteUiState()
         pointerEvents = Channel(Channel.UNLIMITED)
         typingEvents = Channel(Channel.UNLIMITED)
@@ -344,6 +353,8 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
                     mirrorControlOff = snapshot.mirrorRequested && !MirrorInput.available(),
                     devices = snapshot.devices,
                     deviceId = snapshot.deviceId,
+                    presentation = snapshot.presentation,
+                    desktopNotifications = snapshot.desktopNotifications,
                 )
             }
             // Closing the window on the computer must stop the capture here too,
@@ -1175,26 +1186,50 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
         showNotice("Clipboard received")
     }
 
-    /** Receives files the computer queued with "Send to phone". */
+    /**
+     * Receives files the computer queued with "Send to phone". A transfer that
+     * breaks off keeps its hidden partial file and resumes from the byte it
+     * reached (Range), retrying with a growing delay while the file is still
+     * queued; the phone never sees a half-written file in Downloads.
+     */
     private suspend fun syncOutbox(active: RemoteClient) {
         val items = withContext(Dispatchers.IO) {
             runCatching { active.outbox() }.getOrNull()
         } ?: return
+        // Forget retry state for items the computer no longer queues.
+        val ids = items.map { it.id }.toSet()
+        outboxRetryAt.keys.retainAll(ids)
+        outboxFailures.keys.retainAll(ids)
         if (items.isEmpty()) return
         val context = getApplication<Application>()
+        val now = android.os.SystemClock.elapsedRealtime()
         for (item in items) {
+            val due = outboxRetryAt[item.id]
+            if (due != null && now < due) continue
             // A large transfer must not stall the one-second state poll. The
             // in-flight set also prevents launching the same file every poll
             // before its acknowledgement arrives.
             if (!outboxInFlight.add(item.id)) continue
             viewModelScope.launch(Dispatchers.IO) {
+                var target: Pair<android.net.Uri, Long>? = null
                 try {
+                    val pending = DownloadsSaver.pendingTarget(context, item.name)
+                    target = pending
+                    val existing = pending.second
+                    val requested = existing
+                    var written = existing
                     runCatching {
-                        active.downloadOutbox(item) { input, _ ->
-                            DownloadsSaver.save(context, item.name, input)
+                        active.downloadOutbox(item, requested) { input, _length, start ->
+                            written = DownloadsSaver.writeAtOffset(context, pending.first, start, existing, input)
                         }
+                        if (item.size > 0 && written < item.size) {
+                            throw IllegalStateException("Transfer incomplete (${written}/${item.size})")
+                        }
+                        DownloadsSaver.finishPending(context, pending.first)
                         item.name
                     }.onSuccess { name ->
+                        outboxRetryAt.remove(item.id)
+                        outboxFailures.remove(item.id)
                         // The file is on disk now, so tell the user even if the
                         // app is in the background. A failed ack only means the
                         // computer will offer the file again on the next poll.
@@ -1202,13 +1237,31 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
                         showNotice("Received $name")
                         runCatching { active.ackOutbox(item.id) }
                     }.onFailure { error ->
-                        TransferNotifier.failed(
-                            context,
-                            item.name,
-                            error.message ?: "transfer failed",
-                        )
-                        showNotice(error.message ?: "Receive failed")
+                        val message = error.message ?: "connection lost"
+                        if (message.contains("changed", ignoreCase = true)) {
+                            // The queued file changed on the computer: the old
+                            // partial bytes are useless, start over next time.
+                            target?.let { DownloadsSaver.discardPending(context, it.first) }
+                            outboxFailures[item.id] = 0
+                            outboxRetryAt[item.id] = android.os.SystemClock.elapsedRealtime() + 1_500L
+                        } else {
+                            val attempts = (outboxFailures[item.id] ?: 0) + 1
+                            outboxFailures[item.id] = attempts
+                            val delayMs = minOf(60_000L, 2_000L shl minOf(attempts, 5))
+                            outboxRetryAt[item.id] = android.os.SystemClock.elapsedRealtime() + delayMs
+                            val progress = if (item.size > 0) {
+                                "${written * 100 / item.size}% saved, resuming"
+                            } else "resuming"
+                            TransferNotifier.retrying(context, item.name, progress)
+                            showNotice("Will retry ${item.name} ($progress)")
+                        }
                     }
+                } catch (error: Throwable) {
+                    // Could not even create the partial file (storage full,
+                    // permission): retry later, report why.
+                    outboxRetryAt[item.id] = android.os.SystemClock.elapsedRealtime() + 30_000L
+                    TransferNotifier.failed(context, item.name, error.message ?: "cannot save file")
+                    showNotice(error.message ?: "Receive failed")
                 } finally {
                     outboxInFlight.remove(item.id)
                 }
@@ -1278,12 +1331,57 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
             when (action.kind) {
                 "reply" -> bridge?.reply(action.key, action.text)
                 "read" -> bridge?.markRead(action.key)
+                "invoke" -> bridge?.invoke(action.key, action.text)
             }
         }
         if (actions.any { it.kind == "reply" }) showNotice("Reply sent")
+        if (actions.any { it.kind == "invoke" }) showNotice("Call action sent")
     }
 
     fun seekTo(positionMs: Long) = command { it.seekTo(positionMs) }
+
+    /** Locks the computer or drives presentation mode (the state comes back
+     *  through the regular poll). */
+    fun present(action: String, value: Boolean? = null) {
+        val active = client ?: return
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) { runCatching { active.present(action, value) } }
+            result.onSuccess { state ->
+                _state.update { it.copy(presentation = state) }
+                when (action) {
+                    "lock" -> showNotice("Computer locked")
+                    "next", "prev" -> Unit
+                    "on" -> showNotice("Presentation mode on")
+                    "off" -> showNotice("Presentation mode off")
+                }
+            }.onFailure { error ->
+                showNotice(error.message ?: "Could not do that")
+            }
+        }
+    }
+
+    /** Removes one forwarded desktop notification from the phone. */
+    fun dismissDesktopNotification(id: String) {
+        val active = client ?: return
+        _state.update { current ->
+            current.copy(desktopNotifications = current.desktopNotifications.filterNot { it.id == id })
+        }
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                runCatching { active.dismissDesktopNotification(id) }
+            }
+        }
+    }
+
+    /** Asks the computer to save the last seconds of the running game. */
+    fun saveGameClip() {
+        val active = client ?: return
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) { runCatching { active.saveGameClip() } }
+            result.onSuccess { name -> showNotice("Clip saved: $name") }
+                .onFailure { error -> showNotice(error.message ?: "Could not save the clip") }
+        }
+    }
 
     fun runCommand(command: String) {
         val active = client ?: return

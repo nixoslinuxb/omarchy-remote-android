@@ -131,6 +131,35 @@ data class PhoneNotification(
     val canReply: Boolean = false,
     /** The notification exposes a Mark-as-read / Mark-as-seen action. */
     val canRead: Boolean = false,
+    /** An incoming call: [actions] are the notification's own button labels. */
+    val call: Boolean = false,
+    val actions: List<String> = emptyList(),
+)
+
+/** A notification shown on the computer, forwarded to the phone. */
+data class DesktopNotification(
+    val id: String,
+    val app: String,
+    val title: String,
+    val text: String,
+    val time: Long = 0,
+)
+
+/** Lock / presentation controls available on the phone. */
+data class PresentationState(
+    val active: Boolean = false,
+    val black: Boolean = false,
+    val laser: Boolean = false,
+)
+
+/** One point of the game second screen's history graph. */
+data class GameSample(
+    val t: Long,
+    val fps: Float?,
+    val cpu: Float?,
+    val cpuTemp: Float?,
+    val gpu: Float?,
+    val gpuTemp: Float?,
 )
 
 /** Clipboard text another phone wants to put on this phone; needs consent. */
@@ -216,6 +245,10 @@ data class RemoteSnapshot(
     val gameActive: Boolean = false,
     val gameTitle: String = "",
     val gameClass: String = "",
+    /** Lock / presentation state. */
+    val presentation: PresentationState = PresentationState(),
+    /** Recent notifications from the computer. */
+    val desktopNotifications: List<DesktopNotification> = emptyList(),
 )
 
 /** One sample of the computer's health, shown on the game second screen. */
@@ -236,6 +269,11 @@ data class GameStats(
     val fps: Float? = null,
     /** MangoHud is installed, so FPS can arrive once the game logs frames. */
     val fpsReady: Boolean = false,
+    /** gpu-screen-recorder can save a replay-buffer clip. */
+    val clipReady: Boolean = false,
+    val clipSeconds: Int = 30,
+    /** Recent samples (about 90 s) for the FPS / temperature graph. */
+    val history: List<GameSample> = emptyList(),
 )
 
 /** Any failure that should send the user back to pairing. */
@@ -342,6 +380,30 @@ class RemoteClient(private val pairing: Pairing) {
             }
         }
 
+        val presentationJson = root.optJSONObject("presentation")
+        val presentation = PresentationState(
+            active = presentationJson?.optBoolean("active", false) ?: false,
+            black = presentationJson?.optBoolean("black", false) ?: false,
+            laser = presentationJson?.optBoolean("laser", false) ?: false,
+        )
+        val desktopNotifications = ArrayList<DesktopNotification>()
+        root.optJSONArray("desktopNotifications")?.let { array ->
+            for (i in 0 until array.length()) {
+                val entry = array.optJSONObject(i) ?: continue
+                val id = entry.optString("id", "")
+                if (id.isEmpty()) continue
+                desktopNotifications.add(
+                    DesktopNotification(
+                        id = id,
+                        app = entry.optString("app", ""),
+                        title = entry.optString("title", ""),
+                        text = entry.optString("text", ""),
+                        time = entry.optLong("time", 0),
+                    )
+                )
+            }
+        }
+
         return RemoteSnapshot(
             player = player,
             volume = volumeJson?.optInt("volume", 0) ?: 0,
@@ -366,7 +428,36 @@ class RemoteClient(private val pairing: Pairing) {
             gameActive = root.optJSONObject("game")?.optBoolean("active", false) ?: false,
             gameTitle = root.optJSONObject("game")?.optString("title", "").orEmpty(),
             gameClass = root.optJSONObject("game")?.optString("class", "").orEmpty(),
+            presentation = presentation,
+            desktopNotifications = desktopNotifications,
         )
+    }
+
+    /** Lock the computer or drive presentation mode. */
+    fun present(action: String, value: Boolean? = null): PresentationState {
+        val payload = JSONObject().put("action", action)
+        if (value != null) payload.put("value", value)
+        val root = JSONObject(postJson("/api/present", payload.toString()))
+        if (!root.optBoolean("ok", true)) {
+            throw IllegalStateException(root.optString("error", "Could not do that"))
+        }
+        return PresentationState(
+            active = root.optBoolean("active", false),
+            black = root.optBoolean("black", false),
+            laser = root.optBoolean("laser", false),
+        )
+    }
+
+    /** Saves the last seconds of the running game and names the clip. */
+    fun saveGameClip(): String {
+        val root = JSONObject(postJson("/api/game/clip", "{}"))
+        return root.optString("name", "clip")
+    }
+
+    /** Removes a forwarded desktop notification from the phone's list. */
+    fun dismissDesktopNotification(id: String) {
+        post("/api/desktop/notifications",
+            JSONObject().put("action", "dismiss").put("id", id).toString())
     }
 
     fun seekTo(positionMs: Long) {
@@ -494,19 +585,36 @@ class RemoteClient(private val pairing: Pairing) {
         return items
     }
 
-    /** Streams a queued file straight to a consumer, never buffering it whole. */
-    fun downloadOutbox(item: OutboxItem, sink: (java.io.InputStream, Long) -> Unit) {
+    /**
+     * Streams a queued file straight to a consumer, never buffering it whole.
+     * With [offset] > 0 the server is asked for `Range: bytes=offset-`; the
+     * consumer's second callback value is where the body really starts (offset
+     * for 206, 0 when the server sent the whole file again).
+     */
+    fun downloadOutbox(
+        item: OutboxItem,
+        offset: Long = 0,
+        sink: (java.io.InputStream, Long, Long) -> Unit,
+    ) {
         val encoded = java.net.URLEncoder.encode(item.id, java.nio.charset.StandardCharsets.UTF_8)
-        val request = Request.Builder()
+        val builder = Request.Builder()
             .url("${pairing.baseUrl}/api/outbox?id=$encoded")
             .header("X-Token", pairing.token)
-            .build()
-        execute(request).use { response ->
+        if (offset > 0) builder.header("Range", "bytes=$offset-")
+        execute(builder.build()).use { response ->
             when {
                 response.code == 401 -> throw PairingExpiredException("Pairing expired")
+                response.code == 416 -> throw IllegalStateException("The queued file changed")
                 !response.isSuccessful -> throw IllegalStateException("HTTP ${response.code}")
             }
-            response.body.byteStream().use { sink(it, response.body.contentLength()) }
+            var start = 0L
+            if (response.code == 206) {
+                val range = response.header("Content-Range") ?: ""
+                if (range.startsWith("bytes ")) {
+                    range.substring(6).substringBefore("-").trim().toLongOrNull()?.let { start = it }
+                }
+            }
+            response.body.byteStream().use { sink(it, response.body.contentLength(), start) }
         }
     }
 
@@ -546,6 +654,27 @@ class RemoteClient(private val pairing: Pairing) {
             diskTemp = optFloatObj(disk, "temp"),
             fps = optFloatObj(root, "fps"),
             fpsReady = root.optBoolean("fpsReady", false),
+            clipReady = root.optBoolean("clipReady", false),
+            clipSeconds = root.optInt("clipSeconds", 30),
+            history = run {
+                val list = ArrayList<GameSample>()
+                root.optJSONArray("history")?.let { array ->
+                    for (i in 0 until array.length()) {
+                        val entry = array.optJSONObject(i) ?: continue
+                        list.add(
+                            GameSample(
+                                t = entry.optLong("t", 0),
+                                fps = optFloatObj(entry, "fps"),
+                                cpu = optFloatObj(entry, "cpu"),
+                                cpuTemp = optFloatObj(entry, "cpuTemp"),
+                                gpu = optFloatObj(entry, "gpu"),
+                                gpuTemp = optFloatObj(entry, "gpuTemp"),
+                            )
+                        )
+                    }
+                }
+                list
+            },
         )
     }
 
@@ -641,6 +770,8 @@ class RemoteClient(private val pairing: Pairing) {
                     .put("text", item.text)
                     .put("canReply", item.canReply)
                     .put("canRead", item.canRead)
+                    .put("call", item.call)
+                    .put("actions", org.json.JSONArray(item.actions))
             )
         }
         post("/api/notify", JSONObject().put("items", array).toString())

@@ -2,6 +2,7 @@ package org.omarchyremote
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -33,8 +34,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -55,6 +61,7 @@ fun GameScreen(
     onVolumeDown: () -> Unit,
     onMute: () -> Unit,
     onVolumeSet: (Int) -> Unit,
+    onSaveClip: () -> Unit,
     onClose: () -> Unit,
 ) {
     val stats = state.gameStats
@@ -150,6 +157,81 @@ fun GameScreen(
                             fontSize = 11.sp,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    if (stats?.clipReady == true) {
+                        Spacer(Modifier.width(6.dp))
+                        GlassIconButton(
+                            icon = "clip",
+                            contentDescription = "Save the last ${stats.clipSeconds} seconds as a clip",
+                            onClick = onSaveClip,
+                            size = 42.dp,
+                            iconSize = 18.dp,
+                        )
+                    }
+                }
+
+                // FPS history over the last ~90 s: one polyline, scaled to the
+                // highest frame rate seen so every drop is visible.
+                val history = stats?.history.orEmpty().mapNotNull { it.fps }
+                if (history.size >= 2) {
+                    Spacer(Modifier.height(10.dp))
+                    val peak = history.maxOrNull()?.coerceAtLeast(1f) ?: 1f
+                    val line = OmarchyForeground
+                    Canvas(
+                        Modifier
+                            .fillMaxWidth()
+                            .height(54.dp),
+                    ) {
+                        val maxValue = peak * 1.08f
+                        val stepX = size.width / (history.size - 1).toFloat()
+                        // faint ceiling line
+                        drawLine(
+                            color = Color.White.copy(alpha = 0.08f),
+                            start = Offset(0f, 1f),
+                            end = Offset(size.width, 1f),
+                            strokeWidth = 1f,
+                        )
+                        val path = Path()
+                        val fill = Path()
+                        history.forEachIndexed { index, value ->
+                            val x = index * stepX
+                            val y = size.height - (value / maxValue).coerceIn(0f, 1f) * (size.height - 2f)
+                            if (index == 0) {
+                                path.moveTo(x, y)
+                                fill.moveTo(x, size.height)
+                                fill.lineTo(x, y)
+                            } else {
+                                path.lineTo(x, y)
+                                fill.lineTo(x, y)
+                            }
+                        }
+                        fill.lineTo(size.width, size.height)
+                        fill.close()
+                        drawPath(
+                            fill,
+                            brush = Brush.verticalGradient(
+                                listOf(line.copy(alpha = 0.22f), line.copy(alpha = 0.0f))
+                            ),
+                        )
+                        drawPath(
+                            path,
+                            color = line.copy(alpha = 0.92f),
+                            style = Stroke(width = 2.4f, cap = StrokeCap.Round, join = StrokeJoin.Round),
+                        )
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    Row(Modifier.fillMaxWidth()) {
+                        Text(
+                            text = "FPS · last ${history.size}s",
+                            color = OmarchyMuted,
+                            fontSize = 10.sp,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Text(
+                            text = "peak ${peak.roundToInt()}",
+                            color = OmarchyMuted,
+                            fontSize = 10.sp,
                         )
                     }
                 }

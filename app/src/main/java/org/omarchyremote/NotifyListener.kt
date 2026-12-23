@@ -65,8 +65,22 @@ class NotifyListener : NotificationListenerService() {
             emptyArray<StatusBarNotification>()
         }
         for (sbn in active) {
-            val content = messagingContent(sbn) ?: continue
             val notification = sbn.notification
+            val call = callContent(sbn)
+            if (call != null) {
+                items.add(
+                    PhoneNotification(
+                        key = sbn.key,
+                        app = appLabel(sbn),
+                        title = call.first,
+                        text = call.second,
+                        call = true,
+                        actions = notification?.let { callActionLabels(it) }.orEmpty(),
+                    )
+                )
+                continue
+            }
+            val content = messagingContent(sbn) ?: continue
             items.add(
                 PhoneNotification(
                     key = sbn.key,
@@ -164,6 +178,80 @@ class NotifyListener : NotificationListenerService() {
         if (isGroup && text.isBlank()) return null
 
         return title.ifBlank { appLabel(sbn) } to text
+    }
+
+    // -- incoming calls --------------------------------------------------------
+
+    private fun isDialerPackage(packageName: String): Boolean {
+        val lower = packageName.lowercase(java.util.Locale.ROOT)
+        return lower.contains("dialer") || lower.contains("incallui") ||
+            lower.contains("telecom") || lower.contains("server.telephony")
+    }
+
+    private fun isAnswerLabel(label: String): Boolean {
+        val low = label.lowercase(java.util.Locale.ROOT)
+        return low.contains("answer") || low.contains("accept") || low.contains("cevap") ||
+            low.contains("yanıtla") || low.contains("kabul") ||
+            low == "aç" || low.startsWith("aç ") || low.startsWith("telefonu")
+    }
+
+    private fun isDeclineLabel(label: String): Boolean {
+        val low = label.lowercase(java.util.Locale.ROOT)
+        return low.contains("decline") || low.contains("reject") || low.contains("dismiss") ||
+            low.contains("hang up") || low.contains("end call") || low.contains("reddet") ||
+            low.contains("kapat") || low.contains("bitir") || low.contains("sonlandır")
+    }
+
+    /** The notification's own Answer / Decline / Hang-up buttons, label + action. */
+    private fun callActions(notification: Notification): List<Pair<Notification.Action, String>> {
+        val out = ArrayList<Pair<Notification.Action, String>>()
+        for (action in notification.actions ?: emptyArray()) {
+            if (action.actionIntent == null) continue
+            if (action.remoteInputs?.isNotEmpty() == true) continue
+            val label = action.title?.toString()?.trim().orEmpty()
+            if (label.isEmpty() || label.length > 30) continue
+            if (isAnswerLabel(label) || isDeclineLabel(label)) out.add(action to label)
+        }
+        return out
+    }
+
+    private fun callActionLabels(notification: Notification): List<String> =
+        callActions(notification).map { it.second }.distinct()
+
+    /**
+     * A ringing call: its own call notification, or one from the dialer /
+     * telecom packages. Only cards with Answer/Decline actions (or the call
+     * category) are forwarded, so dialer history cards never reach the PC.
+     */
+    private fun callContent(sbn: StatusBarNotification): Pair<String, String>? {
+        if (sbn.packageName == packageName) return null
+        val notification = sbn.notification ?: return null
+        val extras = notification.extras ?: return null
+        if (notification.flags and Notification.FLAG_GROUP_SUMMARY != 0) return null
+        val categoryCall = notification.category == Notification.CATEGORY_CALL
+        val dialer = isDialerPackage(sbn.packageName)
+        if (!categoryCall && !dialer) return null
+        val actions = callActions(notification)
+        if (!categoryCall && actions.isEmpty()) return null
+        if (categoryCall && actions.isEmpty()) return null
+        val title = (extras.getCharSequence(Notification.EXTRA_TITLE)
+            ?: extras.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE))
+            ?.toString().orEmpty().trim()
+        val text = (
+            extras.getCharSequence(Notification.EXTRA_TEXT)
+                ?: extras.getCharSequence(Notification.EXTRA_BIG_TEXT)
+                ?: extras.getCharSequence(Notification.EXTRA_SUMMARY_TEXT)
+            )?.toString().orEmpty().trim()
+        val caller = title.ifBlank { appLabel(sbn) }
+        return caller to text.ifBlank { "Incoming call" }
+    }
+
+    /** Runs one of the call actions the computer showed (Answer / Decline). */
+    fun invoke(key: String, label: String) {
+        val sbn = find(key) ?: return
+        val notification = sbn.notification ?: return
+        val action = callActions(notification).firstOrNull { it.second == label }?.first ?: return
+        runCatching { action.actionIntent.send(this, 0, null) }
     }
 
     /** Category "msg", or any notification offering a text reply. */

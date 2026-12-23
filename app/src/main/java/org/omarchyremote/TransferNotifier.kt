@@ -74,6 +74,12 @@ object TransferNotifier {
         post(context, idFor(name), "File not received", "$name — $reason")
     }
 
+    /** A transfer broke off; the phone keeps the partial file and retries. */
+    fun retrying(context: Context, name: String, progress: String) {
+        post(context, idFor(name), "File transfer paused — retrying",
+            "$name — $progress")
+    }
+
     /** The computer asked to browse this phone's files while access is off. */
     fun filesAsked(context: Context, who: String) {
         post(context, 4300, "Phone files",

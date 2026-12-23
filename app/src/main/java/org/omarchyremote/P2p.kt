@@ -284,6 +284,8 @@ class P2pServer(
         when {
             method == "POST" && route == "/p2p/clipboard" -> handleClipboard(input, output, headers, identity)
             method == "POST" && route == "/p2p/file" -> handleFile(input, output, target, headers, identity)
+            method == "GET" && route == "/p2p/fs/list" -> handleFsList(output, target, identity)
+            method == "GET" && route == "/p2p/fs/get" -> handleFsGet(output, target, identity)
             else -> sendJson(output, 404, JSONObject().put("error", "not found"))
         }
     }
@@ -350,6 +352,65 @@ class P2pServer(
         } catch (error: Throwable) {
             Log.w(TAG, "direct file failed: ${error.message}")
             sendJson(output, 500, JSONObject().put("error", "cannot save file"))
+        }
+    }
+
+    /**
+     * The computer browsing this phone's storage. Needs the user's all-files
+     * access grant; without it the reply names the missing permission and a
+     * notification points the user to the app, where the prompt lives.
+     */
+    private fun requireFileAccess(output: OutputStream, identity: P2pIdentity): Boolean {
+        if (PhoneFiles.hasAccess()) return true
+        TransferNotifier.filesAsked(context, identity.fromName.ifBlank { "The computer" })
+        sendJson(output, 403, JSONObject().put("error", "permission"))
+        return false
+    }
+
+    private fun handleFsList(output: OutputStream, target: String, identity: P2pIdentity) {
+        if (!requireFileAccess(output, identity)) return
+        val path = queryParam(target, "path")
+        val result = runCatching { PhoneFiles.list(path) }.getOrElse {
+            JSONObject().put("error", "cannot read directory")
+        }
+        if (result.has("error")) {
+            sendJson(output, 400, result)
+            return
+        }
+        sendJson(output, 200, result)
+    }
+
+    private fun handleFsGet(output: OutputStream, target: String, identity: P2pIdentity) {
+        if (!requireFileAccess(output, identity)) return
+        val path = queryParam(target, "path")
+        val file = PhoneFiles.resolve(path)
+        if (file == null || !file.isFile || !file.canRead()) {
+            // Folders, missing files, symlinks out of storage and traversal
+            // attempts all look the same to the caller.
+            sendJson(output, 404, JSONObject().put("error", "not found"))
+            return
+        }
+        val length = file.length()
+        val head = "HTTP/1.1 200 OK\r\n" +
+            "Content-Type: application/octet-stream\r\n" +
+            "Content-Length: $length\r\n" +
+            "Connection: close\r\n\r\n"
+        try {
+            output.write(head.toByteArray(Charsets.ISO_8859_1))
+            file.inputStream().use { input ->
+                val buffer = ByteArray(65536)
+                var sent = 0L
+                while (sent < length) {
+                    val want = minOf(buffer.size.toLong(), length - sent).toInt()
+                    val read = input.read(buffer, 0, want)
+                    if (read <= 0) break
+                    output.write(buffer, 0, read)
+                    sent += read
+                }
+                output.flush()
+            }
+        } catch (error: Throwable) {
+            Log.w(TAG, "fs get failed: ${error.message}")
         }
     }
 

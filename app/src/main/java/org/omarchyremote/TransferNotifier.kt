@@ -74,6 +74,12 @@ object TransferNotifier {
         post(context, idFor(name), "File not received", "$name — $reason")
     }
 
+    /** The computer asked to browse this phone's files while access is off. */
+    fun filesAsked(context: Context, who: String) {
+        post(context, 4300, "Phone files",
+            "$who wants to browse this phone's files — open Omarchy Remote to allow")
+    }
+
     /** One stable id per file, so a retry replaces its own card. */
     private fun idFor(name: String): Int =
         (name.hashCode() and 0x0fffffff).coerceAtLeast(1)

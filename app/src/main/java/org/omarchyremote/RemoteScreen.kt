@@ -89,6 +89,8 @@ fun RemoteScreen(
     gameActive: Boolean,
     onOpenGame: () -> Unit,
     onUnpair: () -> Unit,
+    filesAccess: Boolean = true,
+    onOpenFilesAccess: () -> Unit = {},
 ) {
     val player = state.player
     var replyTo by remember { mutableStateOf<String?>(null) }
@@ -709,6 +711,51 @@ fun RemoteScreen(
                     size = 46.dp,
                     iconSize = 19.dp,
                 )
+            }
+
+            // --- Share phone files with the computer ---------------------------
+            if (!filesAccess) {
+                Spacer(Modifier.height(12.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .glassPanel(RoundedCornerShape(18.dp))
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    GlassIconButton(
+                        icon = "folder",
+                        contentDescription = "Share phone files with the computer",
+                        onClick = onOpenFilesAccess,
+                        size = 40.dp,
+                        iconSize = 17.dp,
+                    )
+                    Spacer(Modifier.width(10.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            text = "Share phone files",
+                            color = OmarchyForeground,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                        )
+                        Text(
+                            text = "Let the computer browse and copy files from this phone",
+                            color = OmarchyMuted,
+                            fontSize = 11.sp,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    GlassIconButton(
+                        icon = "check",
+                        contentDescription = "Allow the computer to browse phone files",
+                        onClick = onOpenFilesAccess,
+                        size = 38.dp,
+                        iconSize = 16.dp,
+                        emphasised = true,
+                    )
+                }
             }
 
             // --- Notifications from this phone ---------------------------------

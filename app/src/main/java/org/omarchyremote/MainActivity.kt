@@ -123,6 +123,12 @@ private fun App(
 
     // The listener needs access before it can forward anything.
     var notifyAccess by remember { mutableStateOf(hasNotificationAccess(context)) }
+    // "All files access" lets the computer browse this phone's storage.
+    var filesAccess by remember { mutableStateOf(PhoneFiles.hasAccess()) }
+    LifecycleResumeEffect(Unit) {
+        filesAccess = PhoneFiles.hasAccess()
+        onPauseOrDispose { }
+    }
 
     // Which phone the files picked next are meant for; empty is the computer.
     // Saved, so picking files in another app and coming back still knows the
@@ -579,6 +585,8 @@ private fun App(
                 pairing = null
             }
         },
+        filesAccess = filesAccess,
+        onOpenFilesAccess = { PhoneFiles.openSettings(context) },
     )
 
     // First-run nudge toward the notification listener permission.

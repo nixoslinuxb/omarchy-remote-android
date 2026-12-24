@@ -94,6 +94,8 @@ data class RemoteUiState(
     val gameClass: String = "",
     /** Latest health/FPS sample for the game second screen. */
     val gameStats: GameStats? = null,
+    /** A game clip is being written on the computer right now. */
+    val clipSaving: Boolean = false,
     /** Lock / presentation state of the computer. */
     val presentation: PresentationState = PresentationState(),
     /** Recent notifications from the computer. */
@@ -1376,10 +1378,20 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
     /** Asks the computer to save the last seconds of the running game. */
     fun saveGameClip() {
         val active = client ?: return
+        if (_state.value.clipSaving) return
+        _state.update { it.copy(clipSaving = true) }
         viewModelScope.launch {
-            val result = withContext(Dispatchers.IO) { runCatching { active.saveGameClip() } }
-            result.onSuccess { name -> showNotice("Clip saved: $name") }
-                .onFailure { error -> showNotice(error.message ?: "Could not save the clip") }
+            val result = withContext(Dispatchers.IO) {
+                runCatching { active.saveGameClip() }
+            }
+            _state.update { it.copy(clipSaving = false) }
+            result.onSuccess { name ->
+                // The game screen shows this notice too, so a tap on the clip
+                // button has a visible answer without leaving the dashboard.
+                showNotice("Clip saved: $name", longer = true)
+            }.onFailure { error ->
+                showNotice(error.message ?: "Could not save the clip", longer = true)
+            }
         }
     }
 
@@ -1470,11 +1482,11 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    private fun showNotice(message: String) {
+    private fun showNotice(message: String, longer: Boolean = false) {
         _state.update { it.copy(notice = message) }
         noticeJob?.cancel()
         noticeJob = viewModelScope.launch {
-            delay(2600)
+            delay(if (longer) 4200 else 2600)
             _state.update { it.copy(notice = null) }
         }
     }

@@ -42,6 +42,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -162,9 +163,11 @@ fun GameScreen(
                     if (stats?.clipReady == true) {
                         Spacer(Modifier.width(6.dp))
                         GlassIconButton(
-                            icon = "clip",
-                            contentDescription = "Save the last ${stats.clipSeconds} seconds as a clip",
+                            icon = if (state.clipSaving) "rewind" else "clip",
+                            contentDescription = if (state.clipSaving) "Saving clip…"
+                                else "Save the last ${stats.clipSeconds} seconds as a clip",
                             onClick = onSaveClip,
+                            enabled = !state.clipSaving,
                             size = 42.dp,
                             iconSize = 18.dp,
                         )
@@ -354,6 +357,25 @@ fun GameScreen(
                         iconSize = 21.dp,
                     )
                 }
+            }
+
+            // Feedback for the clip button (and anything else the computer
+            // reports while the dashboard is open): the notice used to be
+            // drawn only on the remote page, so a tap looked like nothing.
+            val notice = state.notice
+            if (!notice.isNullOrBlank()) {
+                Spacer(Modifier.height(12.dp))
+                Text(
+                    text = notice,
+                    color = OmarchyForeground,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .glassPanel(RoundedCornerShape(999.dp))
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                )
             }
 
             Spacer(Modifier.height(16.dp))

@@ -137,8 +137,11 @@ trackpad with the phone keyboard open.
   Answer / Decline buttons, so a call can be handled from the bar.
 - **Instant game clips**: the second screen shows a clip button while a game is
   running; it saves the last 30 seconds to the computer's `~/Videos/Game Clips`
-  (needs `gpu-screen-recorder` on the computer). The FPS card graphs the last
-  ~90 seconds.
+  (needs `gpu-screen-recorder` on the computer). The result appears as a glass
+  notice at the bottom of the second screen ("Clip saved: Replay_….mp4") and
+  the button stays disabled with a saving icon while the clip is written, so an
+  accidental double tap cannot save a six-second leftover. The FPS card graphs
+  the last ~90 seconds.
 - **Resumable transfers**: a file sent from the computer resumes after a
   dropped connection from the byte it reached instead of starting over, and
   retries automatically with a "paused — retrying" notification showing the

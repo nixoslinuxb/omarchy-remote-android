@@ -93,6 +93,7 @@ fun RemoteScreen(
     onOpenFilesAccess: () -> Unit = {},
     onOpenPresent: () -> Unit = {},
     onDismissDesktopNotification: (String) -> Unit = {},
+    onScreenshot: () -> Unit = {},
 ) {
     val player = state.player
     var replyTo by remember { mutableStateOf<String?>(null) }
@@ -718,6 +719,16 @@ fun RemoteScreen(
                     icon = "present",
                     contentDescription = "Lock computer and presentation mode",
                     onClick = onOpenPresent,
+                    size = 46.dp,
+                    iconSize = 19.dp,
+                )
+                Spacer(Modifier.width(10.dp))
+                GlassIconButton(
+                    icon = "screenshot",
+                    contentDescription = if (state.screenshotBusy) "Taking screenshot…"
+                        else "Take a screenshot of the computer",
+                    onClick = onScreenshot,
+                    enabled = !state.screenshotBusy,
                     size = 46.dp,
                     iconSize = 19.dp,
                 )

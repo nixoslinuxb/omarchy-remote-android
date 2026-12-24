@@ -96,6 +96,8 @@ data class RemoteUiState(
     val gameStats: GameStats? = null,
     /** A game clip is being written on the computer right now. */
     val clipSaving: Boolean = false,
+    /** A screenshot of the computer is being taken right now. */
+    val screenshotBusy: Boolean = false,
     /** Lock / presentation state of the computer. */
     val presentation: PresentationState = PresentationState(),
     /** Recent notifications from the computer. */
@@ -1358,6 +1360,23 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
                 }
             }.onFailure { error ->
                 showNotice(error.message ?: "Could not do that")
+            }
+        }
+    }
+
+    /** Asks the computer to capture its screen; the picture is saved on the
+     *  computer and sent to this phone through the outbox. */
+    fun takeScreenshot() {
+        val active = client ?: return
+        if (_state.value.screenshotBusy) return
+        _state.update { it.copy(screenshotBusy = true) }
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) { runCatching { active.takeScreenshot() } }
+            _state.update { it.copy(screenshotBusy = false) }
+            result.onSuccess { name ->
+                showNotice("Screenshot saved: $name", longer = true)
+            }.onFailure { error ->
+                showNotice(error.message ?: "Could not take a screenshot", longer = true)
             }
         }
     }

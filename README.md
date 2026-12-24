@@ -146,6 +146,11 @@ trackpad with the phone keyboard open.
   dropped connection from the byte it reached instead of starting over, and
   retries automatically with a "paused — retrying" notification showing the
   progress.
+- **Screenshots**: the screenshot button on the remote page (and on the game
+  second screen next to the clip button) asks the computer to capture its
+  screen. The picture is saved there in `~/Pictures/Screenshots/` and arrives
+  on the phone in `Downloads/OmarchyRemote/` with a "File received"
+  notification; the phone shows "Screenshot saved: …".
 - **Send clipboard**: one tap copies the phone clipboard onto the computer. When
   another phone is connected, a small sheet first asks which device it should go
   to: the computer, or one of the other connected phones. Sent to another phone

@@ -63,6 +63,7 @@ fun GameScreen(
     onMute: () -> Unit,
     onVolumeSet: (Int) -> Unit,
     onSaveClip: () -> Unit,
+    onScreenshot: () -> Unit,
     onClose: () -> Unit,
 ) {
     val stats = state.gameStats
@@ -172,6 +173,16 @@ fun GameScreen(
                             iconSize = 18.dp,
                         )
                     }
+                    Spacer(Modifier.width(6.dp))
+                    GlassIconButton(
+                        icon = "screenshot",
+                        contentDescription = if (state.screenshotBusy) "Taking screenshot…"
+                            else "Take a screenshot of the computer",
+                        onClick = onScreenshot,
+                        enabled = !state.screenshotBusy,
+                        size = 42.dp,
+                        iconSize = 18.dp,
+                    )
                 }
 
                 // FPS history over the last ~90 s: one polyline, scaled to the

@@ -751,12 +751,26 @@ class RemoteClient(private val pairing: Pairing) {
             .post(json.toRequestBody(JSON))
             .build()
         execute(request).use { response ->
-            when {
-                response.code == 401 -> throw PairingExpiredException("Pairing expired")
-                !response.isSuccessful -> throw IllegalStateException("HTTP ${response.code}")
+            if (response.code == 401) throw PairingExpiredException("Pairing expired")
+            val body = response.body.string()
+            if (!response.isSuccessful) {
+                val message = runCatching {
+                    JSONObject(body).optString("error", "")
+                }.getOrDefault("")
+                throw IllegalStateException(message.ifBlank { "HTTP ${response.code}" })
             }
-            return response.body.string()
+            return body
         }
+    }
+
+    /** Captures the computer's screen to Pictures/Screenshots and sends it to
+     *  this phone's Downloads/OmarchyRemote. Returns the saved file name. */
+    fun takeScreenshot(): String {
+        val root = JSONObject(postJson("/api/screenshot", "{}"))
+        if (!root.optBoolean("ok", true)) {
+            throw IllegalStateException(root.optString("error", "Could not capture the screen"))
+        }
+        return root.optString("name", "Screenshot.png")
     }
 
     fun pushNotifications(items: List<PhoneNotification>) {

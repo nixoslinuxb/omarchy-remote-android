@@ -446,6 +446,7 @@ private fun App(
             onMute = { viewModel.volume("mute") },
             onVolumeSet = { viewModel.volume("set", it) },
             onSaveClip = { viewModel.saveGameClip() },
+            onScreenshot = { viewModel.takeScreenshot() },
             onClose = { gameDismissed = true },
         )
         return
@@ -601,6 +602,7 @@ private fun App(
         onOpenFilesAccess = { PhoneFiles.openSettings(context) },
         onOpenPresent = { showPresent = true },
         onDismissDesktopNotification = { id -> viewModel.dismissDesktopNotification(id) },
+        onScreenshot = { viewModel.takeScreenshot() },
     )
 
     // First-run nudge toward the notification listener permission.

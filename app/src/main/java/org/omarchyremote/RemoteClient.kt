@@ -267,7 +267,7 @@ data class GameStats(
     val diskTotalGb: Float = 0f,
     val diskTemp: Float? = null,
     val fps: Float? = null,
-    /** MangoHud is installed, so FPS can arrive once the game logs frames. */
+    /** rusthud is installed, so FPS can arrive once the game renders frames. */
     val fpsReady: Boolean = false,
     /** gpu-screen-recorder can save a replay-buffer clip. */
     val clipReady: Boolean = false,
@@ -624,7 +624,7 @@ class RemoteClient(private val pairing: Pairing) {
 
     /**
      * Detailed health sample for the game second screen: CPU/GPU/RAM/disk
-     * usage and temperatures plus the game's FPS when MangoHud reports it.
+     * usage and temperatures plus the game's FPS when rusthud reports it.
      */
     fun gameStats(): GameStats {
         val root = JSONObject(get("/api/game"))

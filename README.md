@@ -94,7 +94,7 @@ trackpad with the phone keyboard open.
   temperatures as liquid-glass cards with original SVG icons, and the
   computer's volume slider (volume icons mute on long-press). Leaving the game
   returns to the remote page; the close icon dismisses the dashboard until the
-  game ends. FPS needs MangoHud on the computer.
+  game ends. FPS needs rusthud on the computer (installed with the plugin's companion setup; see the plugin README).
 - **Live video while playing**: with the media page open and something
   playing, the cover area switches to the **live video of the player's window**
   on the computer. The computer captures the window with `gpu-screen-recorder`,

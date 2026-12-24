@@ -150,7 +150,7 @@ fun GameScreen(
                         }
                         val hint = when {
                             fps != null -> "Live from the running game"
-                            stats?.fpsReady == false -> "Install MangoHud for game FPS"
+                            stats?.fpsReady == false -> "Install rusthud for game FPS"
                             else -> "Waiting for the game's first frames…"
                         }
                         Text(

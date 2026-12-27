@@ -36,9 +36,18 @@ for each widget when tapped:
   computer to it.
 - **Audio** — volume ring, slider, mute and step buttons for the default
   output, with the output's name.
-- **Network, Bluetooth, Power, Monitors, Keyboard layout, Updates** — summary
-  cards (connections and Wi-Fi signal, connected Bluetooth devices, power
-  profile / battery, monitor modes, active keyboard layout, pending updates).
+- **Network** — wired/wireless summary with IP, download/upload rates and ping
+  to the gateway, saved wired and wireless connections (tap to activate),
+  connected devices, Wi-Fi radio switch and nearby Wi-Fi networks (tap to join;
+  secured ones ask for the password).
+- **Bluetooth** — radio on/off and paired devices with connect/disconnect.
+- **Audio** — also lists the output devices; tap one to make it the default
+  sink.
+- **Workspaces** — also previous / next workspace buttons.
+- **Updates** — start `omarchy-update` in a terminal on the computer, or check
+  again.
+- **Power, Monitors, Keyboard layout** — power profile / battery, monitor
+  modes, active keyboard layout.
 
 Pages poll only their own data while open; the list refreshes while visible.
 The data comes from the computer's plugin (`GET /api/bar`, `GET /api/bar/<id>`,

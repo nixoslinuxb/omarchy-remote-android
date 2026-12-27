@@ -37,6 +37,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
@@ -55,9 +57,13 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -452,30 +458,24 @@ private fun BarDetailPage(
                     "yhcramo.system-stats" -> SystemDetail(data, accent)
                     "omarchy.elsewhen" -> ElsewhenDetail(data, accent)
                     "omarchy.clock" -> ClockDetail(accent)
-                    "omarchy.workspaces" -> WorkspacesDetail(
-                        data = data,
-                        accent = accent,
-                        onFocus = { ws ->
-                            onAction(itemId, JSONObject().put("action", "focus").put("id", ws)) { reply ->
-                                if (reply != null) detail = reply
-                            }
-                        },
-                    )
-                    "omarchy.audio" -> AudioDetail(
-                        data = data,
-                        accent = accent,
-                        onVolume = { payload ->
+                    "omarchy.workspaces", "omarchy.audio", "omarchy.bluetooth",
+                    "omarchy.network", "omarchy.system-update" -> {
+                        val act: (JSONObject) -> Unit = { payload ->
                             onAction(itemId, payload) { reply ->
                                 if (reply != null) detail = reply
                             }
-                        },
-                    )
-                    "omarchy.network" -> NetworkDetail(data, accent)
-                    "omarchy.bluetooth" -> BluetoothDetail(data, accent)
+                        }
+                        when (itemId) {
+                            "omarchy.workspaces" -> WorkspacesDetail(data, accent, act)
+                            "omarchy.audio" -> AudioDetail(data, accent, act)
+                            "omarchy.bluetooth" -> BluetoothDetail(data, accent, act)
+                            "omarchy.network" -> NetworkDetail(data, accent, act)
+                            else -> UpdateDetail(data, accent, act)
+                        }
+                    }
                     "omarchy.power" -> PowerDetail(data, accent)
                     "omarchy.monitor" -> MonitorDetail(data, accent)
                     "omarchy.keyboard-layout" -> KeyboardDetail(data, accent)
-                    "omarchy.system-update" -> UpdateDetail(data, accent)
                     else -> GenericDetail(data, accent)
                 }
             }
@@ -1117,7 +1117,7 @@ private fun ClockDetail(accent: Color) {
 // --- workspaces ---------------------------------------------------------------
 
 @Composable
-private fun WorkspacesDetail(data: JSONObject, accent: Color, onFocus: (Int) -> Unit) {
+private fun WorkspacesDetail(data: JSONObject, accent: Color, onAction: (JSONObject) -> Unit) {
     val spaces = data.optJSONArray("workspaces")
     val count = spaces?.length() ?: 0
     if (count == 0) {
@@ -1153,7 +1153,7 @@ private fun WorkspacesDetail(data: JSONObject, accent: Color, onFocus: (Int) -> 
                             active = active,
                             accent = accent,
                             modifier = Modifier.weight(1f),
-                            onClick = { onFocus(id) },
+                            onClick = { onAction(JSONObject().put("action", "focus").put("id", id)) },
                         )
                     } else {
                         Spacer(Modifier.weight(1f))
@@ -1165,6 +1165,29 @@ private fun WorkspacesDetail(data: JSONObject, accent: Color, onFocus: (Int) -> 
         val monitor = data.optString("monitor", "")
         if (monitor.isNotBlank()) {
             Text("On $monitor", color = OmarchyMuted, fontSize = 11.sp, modifier = Modifier.padding(top = 2.dp))
+        }
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center,
+            modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+        ) {
+            GlassIconButton(
+                icon = "chevron-left",
+                contentDescription = "Previous workspace",
+                onClick = { onAction(JSONObject().put("action", "prev")) },
+                size = 46.dp,
+                iconSize = 19.dp,
+            )
+            Spacer(Modifier.width(10.dp))
+            Text("Switch workspace", color = OmarchyMuted, fontSize = 11.sp)
+            Spacer(Modifier.width(10.dp))
+            GlassIconButton(
+                icon = "chevron-right",
+                contentDescription = "Next workspace",
+                onClick = { onAction(JSONObject().put("action", "next")) },
+                size = 46.dp,
+                iconSize = 19.dp,
+            )
         }
     }
 }
@@ -1228,6 +1251,7 @@ private fun WorkspaceTile(
 
 @Composable
 private fun AudioDetail(data: JSONObject, accent: Color, onVolume: (JSONObject) -> Unit) {
+    val sinks = data.optJSONArray("sinks")
     val volume = data.optInt("volume", 0)
     val muted = data.optBoolean("muted", false)
     val sink = data.optString("sink", "")
@@ -1331,96 +1355,381 @@ private fun AudioDetail(data: JSONObject, accent: Color, onVolume: (JSONObject) 
             Text(sink, color = OmarchyMuted, fontSize = 12.sp, modifier = Modifier.padding(top = 12.dp))
         }
     }
-}
 
-// --- network --------------------------------------------------------------------
-
-@Composable
-private fun NetworkDetail(data: JSONObject, accent: Color) {
-    val connections = data.optJSONArray("connections")
-    val wifi = data.optJSONObject("wifi")
-    val ip = data.optString("ip", "")
-
-    if (wifi != null) {
-        val signal = wifi.optInt("signal", 0)
-        val signalAnim by animateFloatAsState(signal / 100f, tween(600), label = "signal")
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier
-                .fillMaxWidth()
-                .glassPanel(RoundedCornerShape(24.dp))
-                .padding(14.dp),
-        ) {
-            BarIconTile("wifi", accent, 46.dp, 22.dp)
-            Spacer(Modifier.width(12.dp))
-            Column(Modifier.weight(1f)) {
-                Text(wifi.optString("ssid", "Wi-Fi"), color = OmarchyForeground, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                Text(
-                    "Signal $signal%" + wifi.optString("security", "").let { if (it.isBlank()) "" else " · $it" },
-                    color = OmarchyMuted,
-                    fontSize = 11.sp,
-                )
-            }
+    if (sinks != null && sinks.length() > 0) {
+        SectionTitle("Output devices")
+        for (i in 0 until sinks.length()) {
+            val entry = sinks.optJSONObject(i) ?: continue
+            val name = entry.optString("name", "")
+            val description = entry.optString("description", name)
+            val isDefault = entry.optBoolean("default", false)
+            val entryVolume = entry.optInt("volume", 0)
+            val entryMuted = entry.optBoolean("muted", false)
+            val active = entry.optBoolean("active", false)
+            val tint = if (isDefault) accent else OmarchyMuted
             Row(
-                verticalAlignment = Alignment.Bottom,
-                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .glassPanel(RoundedCornerShape(22.dp))
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
             ) {
-                for (bar in 0 until 4) {
-                    val lit = signalAnim > (bar + 1) * 0.22f
-                    val height = (8 + bar * 5).dp
-                    Box(
-                        Modifier
-                            .width(5.dp)
-                            .height(height)
-                            .clip(RoundedCornerShape(3.dp))
-                            .background(if (lit) accent else Color.White.copy(alpha = 0.12f))
+                BarIconTile(
+                    icon = if (entryMuted) "mute" else "volume-up",
+                    tint = tint,
+                    size = 42.dp,
+                    iconSize = 19.dp,
+                )
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        description,
+                        color = OmarchyForeground,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        (if (entryMuted) "Muted" else "$entryVolume%") + if (active) " · Playing" else "",
+                        color = OmarchyMuted,
+                        fontSize = 11.sp,
+                    )
+                }
+                if (isDefault) {
+                    Text(
+                        "Default",
+                        color = accent,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(accent.copy(alpha = 0.14f))
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                    )
+                } else {
+                    GlassIconButton(
+                        icon = "check",
+                        contentDescription = "Use $description as output",
+                        onClick = { onVolume(JSONObject().put("action", "set_default").put("name", name)) },
+                        size = 38.dp,
+                        iconSize = 16.dp,
                     )
                 }
             }
         }
     }
+}
 
-    if (connections != null && connections.length() > 0) {
-        SectionTitle("Active connections")
-        for (i in 0 until connections.length()) {
-            val entry = connections.optJSONObject(i) ?: continue
-            val type = entry.optString("type", "")
-            val icon = when {
-                type.contains("wireless") || type.contains("wifi") -> "wifi"
-                type.contains("ethernet") -> "monitor"
-                type.contains("loopback") -> "refresh"
-                type.contains("bluetooth") -> "bluetooth"
+// --- network --------------------------------------------------------------------
+
+private fun formatRate(kib: Double): String = when {
+    kib >= 1024.0 -> "%.1f MiB/s".format(kib / 1024.0)
+    kib >= 10.0 -> "%.0f KiB/s".format(kib)
+    else -> "%.1f KiB/s".format(kib)
+}
+
+@Composable
+private fun SignalBars(signal: Int, accent: Color) {
+    val animated by animateFloatAsState(signal.coerceIn(0, 100) / 100f, tween(500), label = "bars")
+    Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+        for (bar in 0 until 4) {
+            val lit = animated > (bar + 1) * 0.22f
+            Box(
+                Modifier
+                    .width(5.dp)
+                    .height((8 + bar * 5).dp)
+                    .clip(RoundedCornerShape(3.dp))
+                    .background(if (lit) accent else Color.White.copy(alpha = 0.12f))
+            )
+        }
+    }
+}
+
+@Composable
+private fun NetworkDetail(data: JSONObject, accent: Color, onAction: (JSONObject) -> Unit) {
+    val connections = data.optJSONArray("connections")
+    val saved = data.optJSONArray("saved")
+    val devices = data.optJSONArray("devices")
+    val wifi = data.optJSONObject("wifi")
+    val wifiNetworks = data.optJSONArray("wifiNetworks")
+    val wifiRadio = data.optBoolean("wifiRadio", true)
+    val primary = data.optString("primary", "offline")
+    val ip = data.optString("ip", "")
+    val downKib = data.optDouble("downKib", 0.0)
+    val upKib = data.optDouble("upKib", 0.0)
+    val pingMs = if (data.has("pingMs") && !data.isNull("pingMs")) data.optDouble("pingMs", 0.0) else null
+    val pingTarget = data.optString("pingTarget", "")
+
+    var pendingSsid by remember { mutableStateOf<String?>(null) }
+    var password by remember { mutableStateOf("") }
+    var connectingSsid by remember { mutableStateOf<String?>(null) }
+
+    // Summary: which link carries the traffic and the address.
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .glassPanel(RoundedCornerShape(24.dp))
+            .padding(14.dp),
+    ) {
+        BarIconTile(
+            icon = when (primary) {
+                "wireless" -> "wifi"
+                "wired" -> "monitor"
                 else -> "globe"
-            }
+            },
+            tint = accent,
+            size = 46.dp,
+            iconSize = 22.dp,
+        )
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                when (primary) {
+                    "wireless" -> "Wireless connection"
+                    "wired" -> "Wired connection"
+                    else -> "Offline"
+                },
+                color = OmarchyForeground,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Text(
+                (wifi?.optString("ssid", "")?.takeIf { it.isNotBlank() } ?: connections?.optJSONObject(0)?.optString("name", "")?.takeIf { it.isNotBlank() } ?: "Not connected") +
+                    if (ip.isNotBlank()) " · $ip" else "",
+                color = OmarchyMuted,
+                fontSize = 11.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        SignalBars(wifi?.optInt("signal", 0) ?: if (primary == "wired") 100 else 0, accent)
+    }
+
+    // Throughput and latency.
+    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+        MiniStat("download", "Download", formatRate(downKib), accent, Modifier.weight(1f))
+        MiniStat("upload", "Upload", formatRate(upKib), accent, Modifier.weight(1f))
+        MiniStat("bolt", "Ping", pingMs?.let { "${"%.0f".format(it)} ms" } ?: "—", accent, Modifier.weight(1f))
+    }
+    if (pingTarget.isNotBlank()) {
+        Text(
+            "Ping to $pingTarget · rates update every few seconds",
+            color = OmarchyMuted,
+            fontSize = 10.sp,
+            modifier = Modifier.padding(start = 4.dp),
+        )
+    }
+
+    // Saved connections: wired and wireless profiles; tap to activate.
+    if (saved != null && saved.length() > 0) {
+        SectionTitle("Saved connections")
+        for (i in 0 until saved.length()) {
+            val entry = saved.optJSONObject(i) ?: continue
+            val name = entry.optString("name", "")
+            val type = entry.optString("type", "")
+            val active = entry.optBoolean("active", false)
+            val wireless = type.contains("wireless")
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
                     .fillMaxWidth()
                     .glassPanel(RoundedCornerShape(20.dp))
-                    .padding(horizontal = 14.dp, vertical = 11.dp),
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
             ) {
-                AssetIcon(icon, accent, Modifier.size(20.dp))
+                BarIconTile(
+                    icon = if (wireless) "wifi" else "monitor",
+                    tint = if (active) accent else OmarchyMuted,
+                    size = 38.dp,
+                    iconSize = 17.dp,
+                )
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
-                    Text(entry.optString("name", ""), color = OmarchyForeground, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                    Text("${entry.optString("device", "")} · ${type.replace("802-3-", "")}", color = OmarchyMuted, fontSize = 11.sp)
+                    Text(name, color = OmarchyForeground, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(if (wireless) "Wireless" else "Wired", color = OmarchyMuted, fontSize = 11.sp)
+                }
+                if (active) {
+                    Text(
+                        "Active",
+                        color = accent,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(accent.copy(alpha = 0.14f))
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                    )
+                } else {
+                    GlassIconButton(
+                        icon = "check",
+                        contentDescription = "Use $name",
+                        onClick = { onAction(JSONObject().put("action", "activate").put("name", name)) },
+                        size = 38.dp,
+                        iconSize = 16.dp,
+                    )
+                }
+            }
+        }
+        if (devices != null) {
+            for (i in 0 until devices.length()) {
+                val device = devices.optJSONObject(i) ?: continue
+                val state = device.optString("state", "")
+                if (!state.startsWith("connected") || state.contains("externally")) continue
+                val deviceName = device.optString("device", "")
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .glassPanel(RoundedCornerShape(18.dp))
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                ) {
+                    Text(
+                        "$deviceName · ${device.optString("connection", "connected")}",
+                        color = OmarchyMuted,
+                        fontSize = 11.sp,
+                        modifier = Modifier.weight(1f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (device.optString("type", "") != "ethernet") {
+                        GlassIconButton(
+                            icon = "close",
+                            contentDescription = "Disconnect $deviceName",
+                            onClick = { onAction(JSONObject().put("action", "disconnect").put("device", deviceName)) },
+                            size = 32.dp,
+                            iconSize = 13.dp,
+                        )
+                    }
                 }
             }
         }
     }
 
-    if (ip.isNotBlank()) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier
-                .fillMaxWidth()
-                .glassPanel(RoundedCornerShape(20.dp))
-                .padding(horizontal = 14.dp, vertical = 11.dp),
-        ) {
-            AssetIcon("globe", accent, Modifier.size(20.dp))
-            Spacer(Modifier.width(12.dp))
-            Text("IPv4", color = OmarchyMuted, fontSize = 12.sp, modifier = Modifier.weight(1f))
-            Text(ip, color = OmarchyForeground, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+    // Wi-Fi networks.
+    if (!wifiRadio) {
+        BarNoticeCard(
+            icon = "wifi",
+            title = "Wi-Fi is off",
+            body = "Turn the wireless radio on to see networks around you.",
+        )
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
+            GlassIconButton(
+                icon = "bolt",
+                contentDescription = "Turn Wi-Fi on",
+                onClick = { onAction(JSONObject().put("action", "wifi_on")) },
+                size = 46.dp,
+                iconSize = 19.dp,
+                emphasised = true,
+                tint = accent,
+            )
+        }
+    } else if (wifiNetworks != null && wifiNetworks.length() > 0) {
+        SectionTitle("Wi-Fi networks")
+        val shown = minOf(wifiNetworks.length(), 24)
+        for (i in 0 until shown) {
+            val network = wifiNetworks.optJSONObject(i) ?: continue
+            val ssid = network.optString("ssid", "")
+            if (ssid.isBlank()) continue
+            val signal = network.optInt("signal", 0)
+            val security = network.optString("security", "")
+            val inUse = network.optBoolean("inUse", false)
+            val secured = security.isNotBlank()
+            val busy = connectingSsid == ssid
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .glassPanel(RoundedCornerShape(20.dp))
+                    .clickable(enabled = !inUse && !busy) {
+                        if (secured) {
+                            pendingSsid = if (pendingSsid == ssid) null else ssid
+                            password = ""
+                        } else {
+                            connectingSsid = ssid
+                            onAction(JSONObject().put("action", "wifi_connect").put("ssid", ssid))
+                            connectingSsid = null
+                        }
+                    }
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+            ) {
+                BarIconTile("wifi", if (inUse) accent else OmarchyMuted, 36.dp, 16.dp)
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(ssid, color = OmarchyForeground, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        when {
+                            inUse -> "Connected"
+                            secured -> security
+                            else -> "Open network"
+                        },
+                        color = if (inUse) accent else OmarchyMuted,
+                        fontSize = 11.sp,
+                    )
+                }
+                if (secured && !inUse) {
+                    AssetIcon("lock", OmarchyMuted.copy(alpha = 0.7f), Modifier.size(14.dp))
+                    Spacer(Modifier.width(10.dp))
+                }
+                SignalBars(signal, if (inUse) accent else OmarchyMuted)
+            }
+            val target = pendingSsid
+            if (target == ssid && !inUse) {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .glassPanel(RoundedCornerShape(20.dp))
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                ) {
+                    Text("Password for $ssid", color = OmarchyMuted, fontSize = 11.sp)
+                    BasicTextField(
+                        value = password,
+                        onValueChange = { password = it },
+                        textStyle = TextStyle(color = OmarchyForeground, fontSize = 14.sp),
+                        cursorBrush = SolidColor(OmarchyForeground),
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Password,
+                            imeAction = ImeAction.Done,
+                        ),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            "Leave empty for an open network",
+                            color = OmarchyMuted.copy(alpha = 0.8f),
+                            fontSize = 10.sp,
+                            modifier = Modifier.weight(1f),
+                        )
+                        GlassIconButton(
+                            icon = "close",
+                            contentDescription = "Cancel",
+                            onClick = {
+                                pendingSsid = null
+                                password = ""
+                            },
+                            size = 36.dp,
+                            iconSize = 14.dp,
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        GlassIconButton(
+                            icon = "check",
+                            contentDescription = "Connect to $ssid",
+                            onClick = {
+                                connectingSsid = ssid
+                                onAction(JSONObject().put("action", "wifi_connect").put("ssid", ssid).put("password", password))
+                                pendingSsid = null
+                                password = ""
+                            },
+                            size = 36.dp,
+                            iconSize = 15.dp,
+                            emphasised = true,
+                            tint = accent,
+                        )
+                    }
+                }
+            }
         }
     }
 }
@@ -1428,18 +1737,18 @@ private fun NetworkDetail(data: JSONObject, accent: Color) {
 // --- bluetooth ------------------------------------------------------------------
 
 @Composable
-private fun BluetoothDetail(data: JSONObject, accent: Color) {
+private fun BluetoothDetail(data: JSONObject, accent: Color, onAction: (JSONObject) -> Unit) {
     val powered = data.optBoolean("powered", false)
     val alias = data.optString("alias", "")
     val mac = data.optString("mac", "")
-    val connected = data.optJSONArray("connected")
+    val devices = data.optJSONArray("devices")
 
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
             .fillMaxWidth()
             .glassPanel(RoundedCornerShape(24.dp))
-            .padding(14.dp),
+            .padding(12.dp),
     ) {
         BarIconTile("bluetooth", if (powered) accent else OmarchyMuted, 46.dp, 22.dp)
         Spacer(Modifier.width(12.dp))
@@ -1452,29 +1761,69 @@ private fun BluetoothDetail(data: JSONObject, accent: Color) {
             color = if (powered) accent else OmarchyMuted,
             fontSize = 12.sp,
             fontWeight = FontWeight.SemiBold,
-            modifier = Modifier
-                .clip(RoundedCornerShape(10.dp))
-                .background(Color.White.copy(alpha = 0.08f))
-                .padding(horizontal = 10.dp, vertical = 5.dp),
+            modifier = Modifier.padding(end = 8.dp),
+        )
+        GlassIconButton(
+            icon = "bolt",
+            contentDescription = if (powered) "Turn Bluetooth off" else "Turn Bluetooth on",
+            onClick = { onAction(JSONObject().put("action", if (powered) "power_off" else "power_on")) },
+            size = 42.dp,
+            iconSize = 18.dp,
+            emphasised = powered,
+            tint = if (powered) accent else OmarchyForeground,
         )
     }
 
-    SectionTitle(if ((connected?.length() ?: 0) > 0) "Connected" else "Nothing connected")
-    if (connected != null && connected.length() > 0) {
-        for (i in 0 until connected.length()) {
-            val device = connected.optJSONObject(i) ?: continue
+    SectionTitle("Paired devices")
+    if (devices == null || devices.length() == 0) {
+        BarNoticeCard(
+            icon = "bluetooth",
+            title = "No paired devices",
+            body = "Pair a device in the computer's Bluetooth settings first.",
+        )
+    } else {
+        for (i in 0 until devices.length()) {
+            val device = devices.optJSONObject(i) ?: continue
+            val deviceMac = device.optString("mac", "")
+            val name = device.optString("name", deviceMac)
+            val connected = device.optBoolean("connected", false)
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
                     .fillMaxWidth()
                     .glassPanel(RoundedCornerShape(20.dp))
-                    .padding(horizontal = 14.dp, vertical = 11.dp),
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
             ) {
-                BarIconTile("bluetooth", accent, 36.dp, 17.dp)
+                BarIconTile("bluetooth", if (connected) accent else OmarchyMuted, 40.dp, 18.dp)
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
-                    Text(device.optString("name", ""), color = OmarchyForeground, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                    Text(device.optString("mac", ""), color = OmarchyMuted, fontSize = 11.sp)
+                    Text(name, color = OmarchyForeground, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        if (connected) "Connected" else "Not connected",
+                        color = if (connected) accent else OmarchyMuted,
+                        fontSize = 11.sp,
+                    )
+                }
+                if (!powered) {
+                    Text("Off", color = OmarchyMuted, fontSize = 11.sp)
+                } else if (connected) {
+                    GlassIconButton(
+                        icon = "close",
+                        contentDescription = "Disconnect $name",
+                        onClick = { onAction(JSONObject().put("action", "disconnect").put("mac", deviceMac)) },
+                        size = 38.dp,
+                        iconSize = 15.dp,
+                    )
+                } else {
+                    GlassIconButton(
+                        icon = "check",
+                        contentDescription = "Connect $name",
+                        onClick = { onAction(JSONObject().put("action", "connect").put("mac", deviceMac)) },
+                        size = 38.dp,
+                        iconSize = 16.dp,
+                        emphasised = true,
+                        tint = accent,
+                    )
                 }
             }
         }
@@ -1640,8 +1989,9 @@ private fun KeyboardDetail(data: JSONObject, accent: Color) {
 // --- system update ---------------------------------------------------------------
 
 @Composable
-private fun UpdateDetail(data: JSONObject, accent: Color) {
+private fun UpdateDetail(data: JSONObject, accent: Color, onAction: (JSONObject) -> Unit) {
     val available = data.optBoolean("available", false)
+    var notice by remember { mutableStateOf("") }
     val transition = rememberInfiniteTransition(label = "update")
     val pulse by transition.animateFloat(
         initialValue = 0.75f,
@@ -1671,13 +2021,56 @@ private fun UpdateDetail(data: JSONObject, accent: Color) {
             fontWeight = FontWeight.Bold,
         )
         Text(
-            if (available) "Open a terminal on the computer and run omarchy-update."
+            if (available) "Runs the Omarchy update in a terminal on the computer."
             else "The computer has no pending system updates.",
             color = OmarchyMuted,
             fontSize = 12.sp,
             textAlign = TextAlign.Center,
             modifier = Modifier.padding(top = 4.dp),
         )
+        Spacer(Modifier.height(16.dp))
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(18.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                GlassIconButton(
+                    icon = "play",
+                    contentDescription = "Update the computer now",
+                    onClick = {
+                        onAction(JSONObject().put("action", "update"))
+                        notice = "Opened a terminal on the computer and started omarchy-update"
+                    },
+                    size = 52.dp,
+                    iconSize = 22.dp,
+                    emphasised = true,
+                    tint = color,
+                )
+                Text("Update now", color = OmarchyMuted, fontSize = 10.sp, modifier = Modifier.padding(top = 6.dp))
+            }
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                GlassIconButton(
+                    icon = "refresh",
+                    contentDescription = "Check for updates again",
+                    onClick = {
+                        notice = ""
+                        onAction(JSONObject().put("action", "check"))
+                    },
+                    size = 52.dp,
+                    iconSize = 20.dp,
+                )
+                Text("Check again", color = OmarchyMuted, fontSize = 10.sp, modifier = Modifier.padding(top = 6.dp))
+            }
+        }
+        if (notice.isNotBlank()) {
+            Text(
+                notice,
+                color = accent,
+                fontSize = 11.sp,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.padding(top = 12.dp),
+            )
+        }
     }
 }
 

@@ -394,6 +394,11 @@ private fun App(
         }
     }
 
+    // While a paired remote is open and connected, hold the screen on: the
+    // app shows live data (bar widgets, game stats, mirrors, player) and a
+    // screen lock after the system timeout looked like frozen controls.
+    KeepScreenOn(pairing != null && state.connected)
+
     if (pairing != null && connecting) {
         ConnectingScreen()
         return

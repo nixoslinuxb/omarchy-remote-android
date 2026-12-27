@@ -3191,7 +3191,7 @@ private fun MenuDetail(
                 .glassPanel(RoundedCornerShape(20.dp))
                 .padding(horizontal = 12.dp, vertical = 8.dp),
         ) {
-            AssetIcon("grid", accent, Modifier.size(16.dp))
+            AssetIcon("search", accent, Modifier.size(16.dp))
             Spacer(Modifier.width(10.dp))
             BasicTextField(
                 value = query,

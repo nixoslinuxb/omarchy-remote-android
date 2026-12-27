@@ -52,6 +52,19 @@ for each widget when tapped:
 - **Agents** — AI agent usage from Omarchy: ready agents, today's prompts and
   tokens, rate-limit bars with reset times, top models and a 7-day activity
   strip.
+- **Power** — battery and power-profile chips (Power saver / Balanced /
+  Performance).
+- **Monitors** — also rotation chips (0° / 90° / 180° / 270°).
+- **Bluetooth** — also scans for nearby devices and pairs new ones.
+- **Weather** — °C / °F switch and a location field (city name saved to the
+  computer's Weather widget).
+- **Audio** — also lists input devices (microphones) to pick the default
+  source.
+- **System** — also shows the top processes by CPU.
+- **Apps (omarchy.menu)** — the computer's applications with a search field;
+  tap one to open it on the computer.
+- **Indicators, Tray, Shure MV7+** — read-only pages for the bar's status
+  indicators, tray items and microphone panel.
 - **Power, Keyboard layout** — power profile / battery, active keyboard
   layout.
 

@@ -656,7 +656,7 @@ private fun ProgressRing(
 
 // --- weather ------------------------------------------------------------------
 
-private fun weatherIcon(code: Int): String = when (code) {
+internal fun weatherIcon(code: Int): String = when (code) {
     0 -> "sun"
     1, 2 -> "cloud-sun"
     3 -> "cloud"
@@ -980,7 +980,7 @@ private fun TempRangeBar(
 
 // --- system stats ---------------------------------------------------------------
 
-private fun formatUptime(seconds: Long): String {
+internal fun formatUptime(seconds: Long): String {
     val days = seconds / 86400
     val hours = (seconds % 86400) / 3600
     val minutes = (seconds % 3600) / 60
@@ -1914,7 +1914,7 @@ private fun AudioDetail(data: JSONObject, accent: Color, onVolume: (JSONObject) 
 /** Maps a touch around the volume ring to 0..100 (the arc runs from 135°
  *  clockwise through 270° to 45°). Dragging outside the ring still works:
  *  the angle decides the value. */
-private fun ringPercent(position: androidx.compose.ui.geometry.Offset, width: Float, height: Float): Int {
+internal fun ringPercent(position: androidx.compose.ui.geometry.Offset, width: Float, height: Float): Int {
     val cx = width / 2f
     val cy = height / 2f
     var degrees = Math.toDegrees(kotlin.math.atan2(position.y - cy, position.x - cx).toDouble())
@@ -1926,7 +1926,7 @@ private fun ringPercent(position: androidx.compose.ui.geometry.Offset, width: Fl
 
 // --- network --------------------------------------------------------------------
 
-private fun formatRate(kib: Double): String = when {
+internal fun formatRate(kib: Double): String = when {
     kib >= 1024.0 -> "%.1f MiB/s".format(kib / 1024.0)
     kib >= 10.0 -> "%.0f KiB/s".format(kib)
     else -> "%.1f KiB/s".format(kib)
@@ -2253,7 +2253,21 @@ private fun BluetoothDetail(
     var discovered by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
     var scanning by remember { mutableStateOf(false) }
     var scanned by remember { mutableStateOf(false) }
+    var forgetTarget by remember { mutableStateOf<Pair<String, String>?>(null) }
     val scope = androidx.compose.runtime.rememberCoroutineScope()
+    forgetTarget?.let { (mac, name) ->
+        ConfirmDialog(
+            title = "Forget $name?",
+            body = "This removes the device from the computer's Bluetooth list. You will need to pair it again to use it.",
+            confirmLabel = "Forget",
+            destructive = true,
+            onConfirm = {
+                forgetTarget = null
+                onAction(JSONObject().put("action", "forget").put("mac", mac))
+            },
+            onDismiss = { forgetTarget = null },
+        )
+    }
 
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -2318,23 +2332,36 @@ private fun BluetoothDetail(
                 }
                 if (!powered) {
                     Text("Off", color = OmarchyMuted, fontSize = 11.sp)
-                } else if (connected) {
-                    GlassIconButton(
-                        icon = "close",
-                        contentDescription = "Disconnect $name",
-                        onClick = { onAction(JSONObject().put("action", "disconnect").put("mac", deviceMac)) },
-                        size = 38.dp,
-                        iconSize = 15.dp,
-                    )
                 } else {
+                    if (connected) {
+                        GlassIconButton(
+                            icon = "close",
+                            contentDescription = "Disconnect $name",
+                            onClick = { onAction(JSONObject().put("action", "disconnect").put("mac", deviceMac)) },
+                            size = 38.dp,
+                            iconSize = 15.dp,
+                        )
+                        Spacer(Modifier.width(6.dp))
+                    }
+                    if (!connected) {
+                        GlassIconButton(
+                            icon = "check",
+                            contentDescription = "Connect $name",
+                            onClick = { onAction(JSONObject().put("action", "connect").put("mac", deviceMac)) },
+                            size = 38.dp,
+                            iconSize = 16.dp,
+                            emphasised = true,
+                            tint = accent,
+                        )
+                        Spacer(Modifier.width(6.dp))
+                    }
                     GlassIconButton(
-                        icon = "check",
-                        contentDescription = "Connect $name",
-                        onClick = { onAction(JSONObject().put("action", "connect").put("mac", deviceMac)) },
+                        icon = "unpair",
+                        contentDescription = "Forget $name",
+                        onClick = { forgetTarget = deviceMac to name },
                         size = 38.dp,
-                        iconSize = 16.dp,
-                        emphasised = true,
-                        tint = accent,
+                        iconSize = 14.dp,
+                        tint = OmarchyMuted,
                     )
                 }
             }
@@ -2770,7 +2797,7 @@ private fun MonitorDetail(data: JSONObject, accent: Color, onAction: (JSONObject
 
 // --- agents -----------------------------------------------------------------
 
-private fun formatTokens(count: Long): String = when {
+internal fun formatTokens(count: Long): String = when {
     count >= 1_000_000 -> "%.1fM".format(count / 1_000_000.0)
     count >= 1_000 -> "%.1fK".format(count / 1_000.0)
     else -> count.toString()
@@ -2989,6 +3016,20 @@ private fun KeyboardDetail(data: JSONObject, accent: Color) {
 private fun UpdateDetail(data: JSONObject, accent: Color, onAction: (JSONObject) -> Unit) {
     val available = data.optBoolean("available", false)
     var notice by remember { mutableStateOf("") }
+    var confirmUpdate by remember { mutableStateOf(false) }
+    if (confirmUpdate) {
+        ConfirmDialog(
+            title = "Update the computer now?",
+            body = "This runs omarchy-update in a terminal window on the computer. The computer asks for its password there.",
+            confirmLabel = "Update",
+            onConfirm = {
+                confirmUpdate = false
+                onAction(JSONObject().put("action", "update"))
+                notice = "Opened a terminal on the computer and started omarchy-update"
+            },
+            onDismiss = { confirmUpdate = false },
+        )
+    }
     val transition = rememberInfiniteTransition(label = "update")
     val pulse by transition.animateFloat(
         initialValue = 0.75f,
@@ -3034,10 +3075,7 @@ private fun UpdateDetail(data: JSONObject, accent: Color, onAction: (JSONObject)
                 GlassIconButton(
                     icon = "play",
                     contentDescription = "Update the computer now",
-                    onClick = {
-                        onAction(JSONObject().put("action", "update"))
-                        notice = "Opened a terminal on the computer and started omarchy-update"
-                    },
+                    onClick = { confirmUpdate = true },
                     size = 52.dp,
                     iconSize = 22.dp,
                     emphasised = true,

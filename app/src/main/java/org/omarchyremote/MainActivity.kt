@@ -513,7 +513,8 @@ private fun App(
             showTerminal = false
         }
         TerminalScreen(
-            onRun = { command -> viewModel.runCommand(command) },
+            allowed = state.allows("terminal"),
+            onRun = { command, done -> viewModel.runCommand(command, done) },
             onBack = {
                 hideKeyboard(windowView)
                 showTerminal = false

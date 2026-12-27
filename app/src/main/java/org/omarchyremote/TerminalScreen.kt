@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
@@ -45,7 +46,8 @@ import androidx.compose.ui.viewinterop.AndroidView
  */
 @Composable
 fun TerminalScreen(
-    onRun: (String) -> Unit,
+    allowed: Boolean,
+    onRun: (String, (String?) -> Unit) -> Unit,
     onBack: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -55,12 +57,18 @@ fun TerminalScreen(
     var notice by remember { mutableStateOf<String?>(null) }
 
     fun send() {
+        if (!allowed) {
+            notice = "Terminal is disabled for this phone"
+            return
+        }
         val line = command.trim()
         if (line.isEmpty()) return
         sent = sent + line
         command = ""
-        notice = "Sent to the computer"
-        onRun(line)
+        notice = "Sending…"
+        onRun(line) { error ->
+            notice = error ?: "Sent to the computer"
+        }
     }
 
     LaunchedEffect(Unit) {
@@ -108,6 +116,27 @@ fun TerminalScreen(
             }
 
             Spacer(Modifier.height(12.dp))
+
+            if (!allowed) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .glassPanel(RoundedCornerShape(18.dp))
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                ) {
+                    AssetIcon("lock", OmarchyMuted, Modifier.size(18.dp))
+                    Spacer(Modifier.width(10.dp))
+                    Text(
+                        "Terminal is disabled for this phone. On the computer run:\n" +
+                            "omarchy-remote perms <phone> allow terminal",
+                        color = OmarchyMuted,
+                        fontSize = 12.sp,
+                        lineHeight = 17.sp,
+                    )
+                }
+                Spacer(Modifier.height(10.dp))
+            }
 
             // --- What you type ------------------------------------------------
             Column(
@@ -171,10 +200,10 @@ fun TerminalScreen(
                     icon = "terminal",
                     contentDescription = "Run command",
                     onClick = { send() },
-                    enabled = command.isNotBlank(),
+                    enabled = allowed && command.isNotBlank(),
                     size = 56.dp,
                     iconSize = 23.dp,
-                    emphasised = command.isNotBlank(),
+                    emphasised = allowed && command.isNotBlank(),
                 )
             }
 

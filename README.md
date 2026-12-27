@@ -6,6 +6,26 @@ phone becomes a remote for whatever is playing there.
 
 Android 16 (API 36) only, written in Kotlin with Jetpack Compose.
 
+## Tests
+
+```bash
+./gradlew :app:testDebugUnitTest
+```
+
+The JVM unit tests cover the request-failure mapping (a TLS failure during a
+service restart must not be treated as a changed certificate and clear the
+pairing), the permission gates for older computers, and the bar page helpers
+(ring volume math, weather glyphs, formatting). GitHub Actions runs the tests
+and builds a debug APK on every push (`.github/workflows/ci.yml`).
+
+## Permissions and confirmations
+
+What a phone may do that can run commands or change the computer is a
+capability granted **on the computer** (`omarchy-remote perms <phone> allow
+terminal`); the phone shows the computer's answer in the terminal page and in
+notices when an action is refused. Unpairing, starting a system update and
+forgetting a Bluetooth device ask for confirmation on the phone first.
+
 <p align="center">
   <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/1.jpg" width="19%" alt="Trackpad page" />
   <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/2.jpg" width="19%" alt="Shortcuts from the Omarchy keybindings" />

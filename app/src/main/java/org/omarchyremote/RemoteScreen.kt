@@ -128,11 +128,26 @@ fun RemoteScreen(
     // none of them there is nothing to ask.
     val selfId = state.deviceId.ifBlank { pairing.deviceId }
     val otherDevices = state.devices.filter { it.online && it.id != selfId }
+    var confirmUnpair by remember { mutableStateOf(false) }
 
     // The live stream itself is started and stopped one level up (MainActivity),
     // so moving into the fullscreen player does not interrupt it.
     var sendPicker by remember { mutableStateOf("") }
     BackHandler(enabled = sendPicker != "") { sendPicker = "" }
+
+    if (confirmUnpair) {
+        ConfirmDialog(
+            title = "Disconnect and unpair?",
+            body = "This phone will forget the computer's pairing. Scan the computer's QR code to pair again.",
+            confirmLabel = "Unpair",
+            destructive = true,
+            onConfirm = {
+                confirmUnpair = false
+                onUnpair()
+            },
+            onDismiss = { confirmUnpair = false },
+        )
+    }
 
     Box(Modifier.fillMaxSize()) {
         LiquidBackdrop()
@@ -171,7 +186,7 @@ fun RemoteScreen(
                 GlassIconButton(
                     icon = "unpair",
                     contentDescription = "Disconnect and unpair",
-                    onClick = onUnpair,
+                    onClick = { confirmUnpair = true },
                     size = 40.dp,
                     iconSize = 17.dp,
                 )

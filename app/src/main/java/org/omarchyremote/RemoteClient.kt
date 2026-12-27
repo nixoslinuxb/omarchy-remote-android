@@ -252,6 +252,8 @@ data class RemoteSnapshot(
     val presentation: PresentationState = PresentationState(),
     /** Recent notifications from the computer. */
     val desktopNotifications: List<DesktopNotification> = emptyList(),
+    /** What this phone may do on the computer (terminal, system_update, ...). */
+    val permissions: Map<String, Boolean> = emptyMap(),
 )
 
 /** One sample of the computer's health, shown on the game second screen. */
@@ -338,6 +340,11 @@ class RemoteClient(private val pairing: Pairing) {
                     )
                 )
             }
+        }
+
+        val permissions = HashMap<String, Boolean>()
+        root.optJSONObject("permissions")?.let { obj ->
+            for (key in obj.keys()) permissions[key] = obj.optBoolean(key, false)
         }
 
         val notifications = ArrayList<PhoneNotification>()
@@ -433,6 +440,7 @@ class RemoteClient(private val pairing: Pairing) {
             gameClass = root.optJSONObject("game")?.optString("class", "").orEmpty(),
             presentation = presentation,
             desktopNotifications = desktopNotifications,
+            permissions = permissions,
         )
     }
 
@@ -1107,20 +1115,15 @@ class RemoteClient(private val pairing: Pairing) {
 
 
     /**
-     * Runs a request and maps a TLS handshake failure to an expired pairing.
-     * The certificate rotates whenever the service restarts, so a fingerprint
-     * mismatch is exactly the "scan the QR again" case.
+     * Runs a request. Only a pinned-certificate mismatch becomes a pairing
+     * error; a TLS failure during a restart or a network drop stays an
+     * ordinary failure so the polling retries instead of clearing the pairing.
      */
     private fun execute(request: Request): okhttp3.Response {
         return try {
             client.newCall(request).execute()
-        } catch (error: javax.net.ssl.SSLException) {
-            throw PairingExpiredException("Certificate changed")
         } catch (error: java.io.IOException) {
-            throw IllegalStateException(
-                error.message ?: "Cannot reach the computer",
-                error,
-            )
+            throw RequestFailure.map(error)
         }
     }
 
@@ -1177,7 +1180,17 @@ class RemoteClient(private val pairing: Pairing) {
                 response.code == 409 -> Unit // nothing playing
                 response.code == 404 && notFound != null ->
                     throw IllegalStateException(notFound)
-                !response.isSuccessful -> throw IllegalStateException("HTTP ${response.code}")
+                !response.isSuccessful -> {
+                    val body = runCatching { response.body.string() }.getOrDefault("")
+                    val message = runCatching {
+                        JSONObject(body).optString("error", "")
+                    }.getOrDefault("")
+                    throw IllegalStateException(
+                        RequestFailure.friendlyMessage(
+                            message.ifBlank { "HTTP ${response.code}" }
+                        )
+                    )
+                }
             }
         }
     }

@@ -22,6 +22,10 @@ import java.util.concurrent.atomic.AtomicInteger
 
 private val NO_ICON = Any()
 
+/** True unless the computer explicitly said this phone may not do [perm].
+ *  An older plugin does not send permissions at all, so missing is allowed. */
+fun RemoteUiState.allows(perm: String): Boolean = permissions[perm] ?: true
+
 private sealed interface PointerEvent {
     data class Move(val x: Float, val y: Float) : PointerEvent
     data class Click(val button: String) : PointerEvent
@@ -105,6 +109,8 @@ data class RemoteUiState(
     val presentation: PresentationState = PresentationState(),
     /** Recent notifications from the computer. */
     val desktopNotifications: List<DesktopNotification> = emptyList(),
+    /** What this phone may do on the computer; missing keys mean allowed (older plugin). */
+    val permissions: Map<String, Boolean> = emptyMap(),
 ) {
     /**
      * Other phones that can receive a share right now. When this is non-empty a
@@ -362,6 +368,7 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
                     deviceId = snapshot.deviceId,
                     presentation = snapshot.presentation,
                     desktopNotifications = snapshot.desktopNotifications,
+                    permissions = snapshot.permissions,
                 )
             }
             // Closing the window on the computer must stop the capture here too,
@@ -1417,10 +1424,14 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun runCommand(command: String) {
+    fun runCommand(command: String, onDone: (String?) -> Unit = {}) {
         val active = client ?: return
         pointerScope.launch {
-            withContext(Dispatchers.IO) { runCatching { active.runCommand(command) } }
+            val result = withContext(Dispatchers.IO) { runCatching { active.runCommand(command) } }
+            result.onSuccess { onDone(null) }
+            result.onFailure { error ->
+                onDone(RequestFailure.friendlyMessage(error.message ?: "Could not send the command"))
+            }
         }
     }
 

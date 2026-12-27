@@ -475,6 +475,7 @@ private fun App(
             state = state,
             loadList = { onLoaded -> viewModel.loadBar(onLoaded) },
             loadDetail = { id, onLoaded -> viewModel.loadBarDetail(id, onLoaded) },
+            loadIcon = { id, onLoaded -> viewModel.loadBarIcon(id, onLoaded) },
             onAction = { id, payload, onDone -> viewModel.barAction(id, payload, onDone) },
             onClose = { showBar = false },
         )

@@ -20,6 +20,8 @@ import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 
+private val NO_ICON = Any()
+
 private sealed interface PointerEvent {
     data class Move(val x: Float, val y: Float) : PointerEvent
     data class Click(val button: String) : PointerEvent
@@ -1458,6 +1460,29 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
                 runCatching { active.barDetail(id) }.getOrNull()
             }
             onDone(detail)
+        }
+    }
+
+    /** Icons of the Apps page, fetched once per app and kept for the session. */
+    private val barIconCache = ConcurrentHashMap<String, Any>()
+
+    /** Loads an application icon (null when the computer has none). */
+    fun loadBarIcon(id: String, onDone: (Bitmap?) -> Unit) {
+        val cached = barIconCache[id]
+        when {
+            cached is Bitmap -> { onDone(cached); return }
+            cached === NO_ICON -> { onDone(null); return }
+        }
+        val active = client ?: return
+        viewModelScope.launch {
+            val bitmap = withContext(Dispatchers.IO) {
+                runCatching {
+                    val bytes = active.barIcon(id) ?: return@runCatching null
+                    android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                }.getOrNull()
+            }
+            barIconCache[id] = bitmap ?: NO_ICON
+            onDone(bitmap)
         }
     }
 

@@ -61,8 +61,8 @@ for each widget when tapped:
 - **Audio** — also lists input devices (microphones) to pick the default
   source.
 - **System** — also shows the top processes by CPU.
-- **Apps (omarchy.menu)** — the computer's applications with a search field;
-  tap one to open it on the computer.
+- **Apps (omarchy.menu)** — the computer's applications with a search field
+  and each application's own icon; tap one to open it on the computer.
 - **Indicators, Tray, Shure MV7+** — read-only pages for the bar's status
   indicators, tray items and microphone panel.
 - **Power, Keyboard layout** — power profile / battery, active keyboard

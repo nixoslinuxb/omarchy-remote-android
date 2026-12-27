@@ -1016,6 +1016,22 @@ class RemoteClient(private val pairing: Pairing) {
     /** One widget's detail data (weather forecast, stats, clocks, ...). */
     fun barDetail(id: String): JSONObject = JSONObject(get("/api/bar/$id"))
 
+    /** An application's icon from the computer (PNG), or null when it has none. */
+    fun barIcon(id: String): ByteArray? {
+        val request = Request.Builder()
+            .url(pairing.baseUrl + "/api/bar/omarchy.menu/icon?id=" +
+                java.net.URLEncoder.encode(id, "UTF-8"))
+            .header("X-Token", pairing.token)
+            .build()
+        execute(request).use { response ->
+            if (response.code == 401) throw PairingExpiredException("Pairing expired")
+            if (!response.isSuccessful) return null
+            val bytes = response.body.bytes()
+            if (bytes.isEmpty() || bytes.size > 600 * 1024) return null
+            return bytes
+        }
+    }
+
     /** Runs a widget action (switch workspace, change volume) and returns the
      *  widget's fresh detail, when the action answers with it. */
     fun barAction(id: String, payload: JSONObject): JSONObject? {

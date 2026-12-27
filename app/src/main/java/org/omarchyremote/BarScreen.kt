@@ -17,6 +17,7 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -63,7 +64,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -97,6 +100,7 @@ fun BarScreen(
     state: RemoteUiState,
     loadList: ((List<BarItem>) -> Unit) -> Unit,
     loadDetail: (String, (JSONObject?) -> Unit) -> Unit,
+    loadIcon: (String, (android.graphics.Bitmap?) -> Unit) -> Unit = { _, done -> done(null) },
     onAction: (String, JSONObject, (JSONObject?) -> Unit) -> Unit,
     onClose: () -> Unit,
 ) {
@@ -158,6 +162,7 @@ fun BarScreen(
                     itemId = target,
                     items = items,
                     loadDetail = loadDetail,
+                    loadIcon = loadIcon,
                     onAction = onAction,
                     onBack = { selected = null },
                 )
@@ -378,6 +383,7 @@ private fun BarDetailPage(
     itemId: String,
     items: List<BarItem>,
     loadDetail: (String, (JSONObject?) -> Unit) -> Unit,
+    loadIcon: (String, (android.graphics.Bitmap?) -> Unit) -> Unit,
     onAction: (String, JSONObject, (JSONObject?) -> Unit) -> Unit,
     onBack: () -> Unit,
 ) {
@@ -503,7 +509,7 @@ private fun BarDetailPage(
                             "omarchy.agents" -> AgentsDetail(data, accent)
                             "omarchy.power" -> PowerDetail(data, accent, act)
                             "yhcramo.weather" -> WeatherDetail(data, accent, act)
-                            "omarchy.menu" -> MenuDetail(data, accent, act)
+                            "omarchy.menu" -> MenuDetail(data, accent, act, loadIcon)
                             "omarchy.indicators" -> IndicatorsDetail(data, accent)
                             "omarchy.tray" -> TrayDetail(data, accent)
                             else -> Mv7Detail(data, accent)
@@ -2846,7 +2852,12 @@ private fun GenericDetail(data: JSONObject, accent: Color) {
 // --- applications (omarchy.menu) ---------------------------------------------
 
 @Composable
-private fun MenuDetail(data: JSONObject, accent: Color, onAction: (JSONObject) -> Unit) {
+private fun MenuDetail(
+    data: JSONObject,
+    accent: Color,
+    onAction: (JSONObject) -> Unit,
+    loadIcon: (String, (android.graphics.Bitmap?) -> Unit) -> Unit,
+) {
     val apps = data.optJSONArray("apps")
     var query by remember { mutableStateOf("") }
     var launched by remember { mutableStateOf("") }
@@ -2904,7 +2915,27 @@ private fun MenuDetail(data: JSONObject, accent: Color, onAction: (JSONObject) -
                     }
                     .padding(horizontal = 12.dp, vertical = 9.dp),
             ) {
-                BarIconTile("grid", accent, 36.dp, 16.dp)
+                var appIcon by remember(id) { mutableStateOf<android.graphics.Bitmap?>(null) }
+                LaunchedEffect(id) { loadIcon(id) { appIcon = it } }
+                val bitmap = appIcon
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Color.White.copy(alpha = 0.06f)),
+                ) {
+                    if (bitmap != null) {
+                        Image(
+                            bitmap = bitmap.asImageBitmap(),
+                            contentDescription = null,
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier.size(28.dp),
+                        )
+                    } else {
+                        AssetIcon("grid", accent, Modifier.size(18.dp))
+                    }
+                }
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
                     Text(name, color = OmarchyForeground, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)

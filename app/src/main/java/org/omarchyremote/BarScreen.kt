@@ -54,6 +54,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -86,6 +87,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 import org.json.JSONObject
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlin.coroutines.resume
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -1424,32 +1428,13 @@ private fun WorkspacesDetail(
                         }
                     }
                 }
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    GlassIconButton(
-                        icon = "chevron-left",
-                        contentDescription = "Previous workspace",
-                        onClick = { onAction(JSONObject().put("action", "prev")) },
-                        size = 40.dp,
-                        iconSize = 17.dp,
-                    )
-                    GlassIconButton(
-                        icon = "chevron-right",
-                        contentDescription = "Next workspace",
-                        onClick = { onAction(JSONObject().put("action", "next")) },
-                        size = 40.dp,
-                        iconSize = 17.dp,
-                    )
-                    Text(
-                        if (dropNotice.isNotBlank()) dropNotice else "Tap a number to switch",
-                        color = if (dropNotice.isNotBlank()) accent else OmarchyMuted,
-                        fontSize = 11.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
+                Text(
+                    if (dropNotice.isNotBlank()) dropNotice else "Tap a number to switch · hold an app and drop it on a number to move it",
+                    color = if (dropNotice.isNotBlank()) accent else OmarchyMuted,
+                    fontSize = 10.sp,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
 
             // --- Open applications: hold one and drop it on a workspace ---------
@@ -3109,6 +3094,45 @@ private fun GenericDetail(data: JSONObject, accent: Color) {
 // --- applications (omarchy.menu) ---------------------------------------------
 
 @Composable
+private fun AppIconOnly(
+    app: JSONObject,
+    accent: Color,
+    icon: android.graphics.Bitmap?,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    val shape = RoundedCornerShape(20.dp)
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier
+            .aspectRatio(1f)
+            .clip(shape)
+            .background(
+                Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.10f), Color.White.copy(alpha = 0.03f)))
+            )
+            .border(
+                1.dp,
+                Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.28f), Color.White.copy(alpha = 0.06f))),
+                shape,
+            )
+            .clickable(onClick = onClick)
+            .padding(12.dp),
+    ) {
+        val bitmap = icon
+        if (bitmap != null) {
+            Image(
+                bitmap = bitmap.asImageBitmap(),
+                contentDescription = app.optString("name", ""),
+                contentScale = ContentScale.Fit,
+                modifier = Modifier.fillMaxSize(),
+            )
+        } else {
+            AssetIcon("grid", accent, Modifier.size(30.dp))
+        }
+    }
+}
+
+@Composable
 private fun MenuDetail(
     data: JSONObject,
     accent: Color,
@@ -3130,6 +3154,31 @@ private fun MenuDetail(
             it.optString("name").contains(query, ignoreCase = true) ||
                 it.optString("comment").contains(query, ignoreCase = true)
         }
+    }
+    // Icons live in one map owned by the page rather than in per-tile
+    // remembers (Compose does not keep state across loop iterations), and
+    // they are requested a few at a time so a 50-app grid does not open
+    // dozens of connections at once.
+    val icons = remember { mutableStateMapOf<String, android.graphics.Bitmap?>() }
+    LaunchedEffect(all) {
+        val ids = all.map { it.optString("id", "") }.filter { it.isNotBlank() }
+        var next = 0
+        val workers = 3
+        val jobs = (0 until workers).map {
+            launch {
+                while (true) {
+                    val index = next++
+                    if (index >= ids.size) break
+                    val id = ids[index]
+                    if (icons.containsKey(id)) continue
+                    val bitmap = suspendCancellableCoroutine<android.graphics.Bitmap?> { cont ->
+                        loadIcon(id) { bmp -> if (cont.isActive) cont.resume(bmp) }
+                    }
+                    icons[id] = bitmap
+                }
+            }
+        }
+        jobs.forEach { it.join() }
     }
     Column(
         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -3156,52 +3205,34 @@ private fun MenuDetail(
                 Text("Opened $launched", color = accent, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 8.dp).widthIn(max = 130.dp))
             }
         }
-        Text("${filtered.size} of ${all.size} apps · tap to open on the computer", color = OmarchyMuted, fontSize = 11.sp, modifier = Modifier.padding(start = 4.dp))
-        for (app in filtered.take(80)) {
-            val id = app.optString("id", "")
-            val name = app.optString("name", "")
-            val comment = app.optString("comment", "")
+        Text("${filtered.size} of ${all.size} apps · tap an icon to open it on the computer", color = OmarchyMuted, fontSize = 11.sp, modifier = Modifier.padding(start = 4.dp))
+        val perRow = 4
+        var index = 0
+        while (index < filtered.size && index < 120) {
             Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .glassPanel(RoundedCornerShape(18.dp))
-                    .clickable {
-                        launched = name
-                        onAction(JSONObject().put("action", "launch").put("id", id))
-                    }
-                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.fillMaxWidth(),
             ) {
-                var appIcon by remember(id) { mutableStateOf<android.graphics.Bitmap?>(null) }
-                LaunchedEffect(id) { loadIcon(id) { appIcon = it } }
-                val bitmap = appIcon
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .size(38.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(Color.White.copy(alpha = 0.06f)),
-                ) {
-                    if (bitmap != null) {
-                        Image(
-                            bitmap = bitmap.asImageBitmap(),
-                            contentDescription = null,
-                            contentScale = ContentScale.Fit,
-                            modifier = Modifier.size(28.dp),
+                for (column in 0 until perRow) {
+                    val position = index + column
+                    if (position < filtered.size && position < 120) {
+                        val app = filtered[position]
+                        AppIconOnly(
+                            app = app,
+                            accent = accent,
+                            icon = icons[app.optString("id", "")],
+                            modifier = Modifier.weight(1f),
+                            onClick = {
+                                launched = app.optString("name", "")
+                                onAction(JSONObject().put("action", "launch").put("id", app.optString("id", "")))
+                            },
                         )
                     } else {
-                        AssetIcon("grid", accent, Modifier.size(18.dp))
+                        Spacer(Modifier.weight(1f))
                     }
                 }
-                Spacer(Modifier.width(12.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(name, color = OmarchyForeground, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    if (comment.isNotBlank()) {
-                        Text(comment, color = OmarchyMuted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                }
-                AssetIcon("chevron-right", OmarchyMuted.copy(alpha = 0.7f), Modifier.size(14.dp))
             }
+            index += perRow
         }
     }
 }

@@ -33,7 +33,7 @@ for each widget when tapped:
   seconds, day/night glyph and the offset from the phone's time.
 - **Clock** — a large clock with a seconds ring and tick marks.
 - **Workspaces** — the workspaces as numbered tabs (1, 2, 3, 4 …) at the top
-  (tap a number to switch the computer to it, with prev/next buttons), and
+  (tap a number to switch the computer to it), and
   the open applications as icon tiles below. Hold an app tile and drop it on
   a workspace number to move that window to that workspace.
 - **Audio** — volume ring, slider, mute and step buttons for the default
@@ -63,8 +63,9 @@ for each widget when tapped:
 - **Audio** — also lists input devices (microphones) to pick the default
   source.
 - **System** — also shows the top processes by CPU.
-- **Apps (omarchy.menu)** — the computer's applications with a search field
-  and each application's own icon; tap one to open it on the computer.
+- **Apps (omarchy.menu)** — the computer's applications as an icon-only grid
+  (each application's own icon, with a search field); tap an icon to open it
+  on the computer.
 - **Indicators, Tray, Shure MV7+** — read-only pages for the bar's status
   indicators, tray items and microphone panel.
 - **Power, Keyboard layout** — power profile / battery, active keyboard

@@ -41,13 +41,19 @@ for each widget when tapped:
   connected devices, Wi-Fi radio switch and nearby Wi-Fi networks (tap to join;
   secured ones ask for the password).
 - **Bluetooth** — radio on/off and paired devices with connect/disconnect.
-- **Audio** — also lists the output devices; tap one to make it the default
-  sink.
+- **Audio** — one big ring is the volume control (drag around the arc); the
+  icon inside the ring mutes / unmutes; output devices below switch the
+  default sink.
 - **Workspaces** — also previous / next workspace buttons.
 - **Updates** — start `omarchy-update` in a terminal on the computer, or check
   again.
-- **Power, Monitors, Keyboard layout** — power profile / battery, monitor
-  modes, active keyboard layout.
+- **Monitors** — brightness slider, scale chips, refresh-rate chips and one
+  desktop text-size slider (shell, GTK apps and terminals).
+- **Agents** — AI agent usage from Omarchy: ready agents, today's prompts and
+  tokens, rate-limit bars with reset times, top models and a 7-day activity
+  strip.
+- **Power, Keyboard layout** — power profile / battery, active keyboard
+  layout.
 
 Pages poll only their own data while open; the list refreshes while visible.
 The data comes from the computer's plugin (`GET /api/bar`, `GET /api/bar/<id>`,

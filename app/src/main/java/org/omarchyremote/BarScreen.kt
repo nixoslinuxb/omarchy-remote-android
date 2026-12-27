@@ -20,6 +20,8 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -61,6 +63,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -175,6 +178,7 @@ private fun barAccent(id: String): Color = when (id) {
     "omarchy.monitor" -> Color(0xFFD0B8FF)
     "omarchy.keyboard-layout" -> Color(0xFFF0A878)
     "omarchy.system-update" -> Color(0xFFE8D27A)
+    "omarchy.agents" -> Color(0xFF6FE0C8)
     else -> OmarchyForeground
 }
 
@@ -469,7 +473,8 @@ private fun BarDetailPage(
                     "omarchy.elsewhen" -> ElsewhenDetail(data, accent)
                     "omarchy.clock" -> ClockDetail(accent)
                     "omarchy.workspaces", "omarchy.audio", "omarchy.bluetooth",
-                    "omarchy.network", "omarchy.system-update" -> {
+                    "omarchy.network", "omarchy.system-update", "omarchy.monitor",
+                    "omarchy.agents" -> {
                         val act: (JSONObject) -> Unit = { payload ->
                             onAction(itemId, payload) { reply ->
                                 if (reply != null) detail = reply
@@ -480,11 +485,12 @@ private fun BarDetailPage(
                             "omarchy.audio" -> AudioDetail(data, accent, act)
                             "omarchy.bluetooth" -> BluetoothDetail(data, accent, act)
                             "omarchy.network" -> NetworkDetail(data, accent, act)
+                            "omarchy.monitor" -> MonitorDetail(data, accent, act)
+                            "omarchy.agents" -> AgentsDetail(data, accent)
                             else -> UpdateDetail(data, accent, act)
                         }
                     }
                     "omarchy.power" -> PowerDetail(data, accent)
-                    "omarchy.monitor" -> MonitorDetail(data, accent)
                     "omarchy.keyboard-layout" -> KeyboardDetail(data, accent)
                     else -> GenericDetail(data, accent)
                 }
@@ -1261,28 +1267,65 @@ private fun WorkspaceTile(
 
 @Composable
 private fun AudioDetail(data: JSONObject, accent: Color, onVolume: (JSONObject) -> Unit) {
-    val sinks = data.optJSONArray("sinks")
     val volume = data.optInt("volume", 0)
     val muted = data.optBoolean("muted", false)
     val sink = data.optString("sink", "")
-    var slider by remember { mutableStateOf(volume.toFloat()) }
+    val sinks = data.optJSONArray("sinks")
     var dragging by remember { mutableStateOf(false) }
+    var dragValue by remember { mutableStateOf(volume) }
+    var lastSent by remember { mutableStateOf(volume) }
     LaunchedEffect(volume, muted) {
-        if (!dragging) slider = volume.toFloat()
+        if (!dragging) {
+            dragValue = volume
+            lastSent = volume
+        }
     }
-    val animated by animateFloatAsState(slider.coerceIn(0f, 100f) / 100f, tween(250), label = "vol")
+    val shown = if (dragging) dragValue else volume
+    val animated by animateFloatAsState(
+        targetValue = if (dragging) dragValue / 100f else volume.coerceIn(0, 100) / 100f,
+        animationSpec = tween(if (dragging) 60 else 260),
+        label = "vol",
+    )
 
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier
             .fillMaxWidth()
             .glassPanel(RoundedCornerShape(28.dp))
-            .padding(vertical = 18.dp, horizontal = 18.dp),
+            .padding(vertical = 22.dp, horizontal = 18.dp),
     ) {
-        Box(contentAlignment = Alignment.Center, modifier = Modifier.size(150.dp)) {
-            Canvas(Modifier.fillMaxSize()) {
-                val stroke = 10.dp.toPx()
-                val inset = stroke / 2f + 1.dp.toPx()
+        // The ring is the volume control: drag around the arc to set it.
+        Box(contentAlignment = Alignment.Center, modifier = Modifier.size(210.dp)) {
+            Canvas(
+                Modifier
+                    .fillMaxSize()
+                    .pointerInput(muted, volume) {
+                        detectDragGestures(
+                            onDragStart = { start ->
+                                dragging = true
+                                dragValue = ringPercent(start, size.width.toFloat(), size.height.toFloat())
+                            },
+                            onDrag = { change, _ ->
+                                change.consume()
+                                dragValue = ringPercent(change.position, size.width.toFloat(), size.height.toFloat())
+                            },
+                            onDragEnd = {
+                                dragging = false
+                                if (dragValue != lastSent) {
+                                    lastSent = dragValue
+                                    onVolume(
+                                        JSONObject()
+                                            .put("action", "set")
+                                            .put("value", dragValue)
+                                    )
+                                }
+                            },
+                            onDragCancel = { dragging = false },
+                        )
+                    },
+            ) {
+                val stroke = 14.dp.toPx()
+                val inset = stroke / 2f + 3.dp.toPx()
                 val arcSize = Size(size.width - inset * 2, size.height - inset * 2)
                 drawArc(
                     color = Color.White.copy(alpha = 0.08f),
@@ -1293,76 +1336,80 @@ private fun AudioDetail(data: JSONObject, accent: Color, onVolume: (JSONObject) 
                     size = arcSize,
                     style = Stroke(width = stroke, cap = StrokeCap.Round),
                 )
+                val sweep = 270f * animated
                 drawArc(
-                    color = if (muted) OmarchyUrgent else accent,
+                    brush = Brush.sweepGradient(
+                        listOf(accent.copy(alpha = 0.55f), accent, Color.White.copy(alpha = 0.85f)),
+                        center = Offset(size.width / 2f, size.height / 2f),
+                    ),
                     startAngle = 135f,
-                    sweepAngle = 270f * animated,
+                    sweepAngle = sweep,
                     useCenter = false,
                     topLeft = Offset(inset, inset),
                     size = arcSize,
                     style = Stroke(width = stroke, cap = StrokeCap.Round),
                 )
+                // The knob shows where the arc ends: drag it with your thumb.
+                val angle = Math.toRadians((135.0 + sweep).toDouble())
+                val radius = (size.minDimension - inset * 2f) / 2f
+                val knob = Offset(
+                    size.width / 2f + (radius * Math.cos(angle)).toFloat(),
+                    size.height / 2f + (radius * Math.sin(angle)).toFloat(),
+                )
+                drawCircle(color = Color.White.copy(alpha = if (dragging) 1f else 0.92f), radius = if (dragging) 13.dp.toPx() else 10.dp.toPx(), center = knob)
+                drawCircle(color = accent, radius = if (dragging) 6.dp.toPx() else 5.dp.toPx(), center = knob)
             }
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                AssetIcon(
-                    if (muted) "mute" else "volume-up",
-                    if (muted) OmarchyUrgent else accent,
-                    Modifier.size(24.dp),
-                )
                 Text(
-                    if (muted) "Muted" else "${slider.roundToInt()}%",
-                    color = OmarchyForeground,
-                    fontSize = 24.sp,
+                    if (muted) "Muted" else "$shown%",
+                    color = if (muted) OmarchyUrgent else OmarchyForeground,
+                    fontSize = 36.sp,
                     fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(top = 4.dp),
+                )
+                Spacer(Modifier.height(8.dp))
+                // Tap the icon to mute / unmute.
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(54.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(
+                            Brush.verticalGradient(
+                                if (muted) listOf(OmarchyUrgent.copy(alpha = 0.35f), OmarchyUrgent.copy(alpha = 0.12f))
+                                else listOf(Color.White.copy(alpha = 0.12f), Color.White.copy(alpha = 0.04f))
+                            )
+                        )
+                        .border(
+                            1.dp,
+                            Brush.verticalGradient(
+                                listOf(Color.White.copy(alpha = 0.32f), Color.White.copy(alpha = 0.07f))
+                            ),
+                            RoundedCornerShape(16.dp),
+                        )
+                        .clickable { onVolume(JSONObject().put("action", "mute")) },
+                ) {
+                    AssetIcon(
+                        name = if (muted) "mute" else "volume-up",
+                        tint = if (muted) OmarchyUrgent else accent,
+                        modifier = Modifier.size(24.dp),
+                    )
+                }
+                Text(
+                    if (muted) "Tap to unmute" else "Tap to mute",
+                    color = OmarchyMuted,
+                    fontSize = 10.sp,
+                    modifier = Modifier.padding(top = 5.dp),
                 )
             }
         }
-        Slider(
-            value = slider,
-            onValueChange = {
-                dragging = true
-                slider = it
-            },
-            onValueChangeFinished = {
-                dragging = false
-                onVolume(JSONObject().put("action", "set").put("value", slider.roundToInt()))
-            },
-            valueRange = 0f..100f,
-            colors = SliderDefaults.colors(
-                thumbColor = OmarchyForeground,
-                activeTrackColor = accent,
-                inactiveTrackColor = Color.White.copy(alpha = 0.10f),
-            ),
-            modifier = Modifier.fillMaxWidth(),
+        Text(
+            "Drag the ring to change the volume",
+            color = OmarchyMuted,
+            fontSize = 11.sp,
+            modifier = Modifier.padding(top = 10.dp),
         )
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            GlassIconButton(
-                icon = "volume-down",
-                contentDescription = "Volume down",
-                onClick = { onVolume(JSONObject().put("action", "down")) },
-                size = 46.dp,
-                iconSize = 18.dp,
-            )
-            GlassIconButton(
-                icon = if (muted) "mute" else "volume-up",
-                contentDescription = if (muted) "Unmute" else "Mute",
-                onClick = { onVolume(JSONObject().put("action", "mute")) },
-                size = 46.dp,
-                iconSize = 18.dp,
-                emphasised = muted,
-                tint = if (muted) OmarchyUrgent else OmarchyForeground,
-            )
-            GlassIconButton(
-                icon = "volume-up",
-                contentDescription = "Volume up",
-                onClick = { onVolume(JSONObject().put("action", "up")) },
-                size = 46.dp,
-                iconSize = 18.dp,
-            )
-        }
         if (sink.isNotBlank()) {
-            Text(sink, color = OmarchyMuted, fontSize = 12.sp, modifier = Modifier.padding(top = 12.dp))
+            Text(sink, color = OmarchyForeground, fontSize = 13.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(top = 6.dp))
         }
     }
 
@@ -1429,6 +1476,19 @@ private fun AudioDetail(data: JSONObject, accent: Color, onVolume: (JSONObject) 
             }
         }
     }
+}
+
+/** Maps a touch around the volume ring to 0..100 (the arc runs from 135°
+ *  clockwise through 270° to 45°). Dragging outside the ring still works:
+ *  the angle decides the value. */
+private fun ringPercent(position: androidx.compose.ui.geometry.Offset, width: Float, height: Float): Int {
+    val cx = width / 2f
+    val cy = height / 2f
+    var degrees = Math.toDegrees(kotlin.math.atan2(position.y - cy, position.x - cx).toDouble())
+    // Shift so 0 is the arc start (135° in screen coordinates, y down).
+    degrees = (degrees - 135.0 + 720.0) % 360.0
+    val fraction = (degrees / 270.0).coerceIn(0.0, 1.0)
+    return (fraction * 100.0).roundToInt().coerceIn(0, 100)
 }
 
 // --- network --------------------------------------------------------------------
@@ -1901,47 +1961,399 @@ private fun PowerDetail(data: JSONObject, accent: Color) {
 // --- monitors -------------------------------------------------------------------
 
 @Composable
-private fun MonitorDetail(data: JSONObject, accent: Color) {
+private fun OptionChip(label: String, selected: Boolean, accent: Color, onClick: () -> Unit) {
+    val scale by animateFloatAsState(if (selected) 1.04f else 1f, tween(220), label = "chip")
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .graphicsLayer { scaleX = scale; scaleY = scale }
+            .clip(RoundedCornerShape(14.dp))
+            .background(
+                if (selected) accent.copy(alpha = 0.30f) else Color.White.copy(alpha = 0.06f)
+            )
+            .border(
+                1.dp,
+                if (selected) accent.copy(alpha = 0.85f) else Color.White.copy(alpha = 0.14f),
+                RoundedCornerShape(14.dp),
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+    ) {
+        Text(
+            label,
+            color = if (selected) Color.White else OmarchyForeground,
+            fontSize = 13.sp,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+        )
+    }
+}
+
+@Composable
+private fun MonitorDetail(data: JSONObject, accent: Color, onAction: (JSONObject) -> Unit) {
     val monitors = data.optJSONArray("monitors")
+    val textSize = data.optJSONObject("textSize")
     if (monitors == null || monitors.length() == 0) {
         BarNoticeCard(icon = "monitor", title = "No monitors", body = "Hyprland reported no monitors.")
-        return
+    } else {
+        for (i in 0 until monitors.length()) {
+            val monitor = monitors.optJSONObject(i) ?: continue
+            val name = monitor.optString("name", "")
+            val focused = monitor.optBoolean("focused", false)
+            val description = monitor.optString("description", "")
+            val refreshes = monitor.optJSONArray("refreshes")
+            val scales = monitor.optJSONArray("scales")
+            val brightness = if (monitor.has("brightness") && !monitor.isNull("brightness")) monitor.optInt("brightness") else null
+
+            Column(
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .glassPanel(RoundedCornerShape(24.dp))
+                    .padding(14.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    BarIconTile("monitor", if (focused) accent else OmarchyMuted, 46.dp, 22.dp)
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(name, color = OmarchyForeground, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                        Text(description, color = OmarchyMuted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    if (focused) {
+                        Text(
+                            "Focused",
+                            color = accent,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(accent.copy(alpha = 0.14f))
+                                .padding(horizontal = 8.dp, vertical = 4.dp),
+                        )
+                    }
+                }
+
+                if (brightness != null) {
+                    var slider by remember(name, brightness) { mutableStateOf(brightness.toFloat()) }
+                    var dragging by remember(name) { mutableStateOf(false) }
+                    LaunchedEffect(brightness) {
+                        if (!dragging) slider = brightness.toFloat()
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            AssetIcon("sun", accent, Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Brightness", color = OmarchyForeground, fontSize = 13.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+                            Text("${slider.roundToInt()}%", color = accent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                        Slider(
+                            value = slider,
+                            onValueChange = {
+                                dragging = true
+                                slider = it
+                            },
+                            onValueChangeFinished = {
+                                dragging = false
+                                onAction(
+                                    JSONObject()
+                                        .put("action", "brightness")
+                                        .put("name", name)
+                                        .put("value", slider.roundToInt())
+                                )
+                            },
+                            valueRange = 1f..100f,
+                            colors = SliderDefaults.colors(
+                                thumbColor = OmarchyForeground,
+                                activeTrackColor = accent,
+                                inactiveTrackColor = Color.White.copy(alpha = 0.10f),
+                            ),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                }
+
+                if (scales != null && scales.length() > 0) {
+                    Text("Scale", color = OmarchyMuted, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    ) {
+                        val currentScale = monitor.optDouble("scale", 1.0)
+                        for (k in 0 until scales.length()) {
+                            val entry = scales.optJSONObject(k) ?: continue
+                            val value = entry.optString("value", "")
+                            val effective = entry.optString("effective", value).toDoubleOrNull()
+                            val selected = effective != null && kotlin.math.abs(effective - currentScale) < 0.011
+                            OptionChip(
+                                label = value + "×",
+                                selected = selected,
+                                accent = accent,
+                                onClick = {
+                                    if (!selected) {
+                                        onAction(
+                                            JSONObject()
+                                                .put("action", "scale")
+                                                .put("name", name)
+                                                .put("value", value)
+                                        )
+                                    }
+                                },
+                            )
+                        }
+                    }
+                }
+
+                if (refreshes != null && refreshes.length() > 0) {
+                    Text("Refresh rate", color = OmarchyMuted, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    ) {
+                        val currentRefresh = monitor.optDouble("refresh", 0.0)
+                        for (k in 0 until refreshes.length()) {
+                            val entry = refreshes.optJSONObject(k) ?: continue
+                            val rate = entry.optDouble("rate", 0.0)
+                            val whole = entry.optInt("whole", rate.roundToInt())
+                            val selected = kotlin.math.abs(rate - currentRefresh) < 1.0
+                            OptionChip(
+                                label = "$whole Hz",
+                                selected = selected,
+                                accent = accent,
+                                onClick = {
+                                    if (!selected) {
+                                        onAction(
+                                            JSONObject()
+                                                .put("action", "refresh")
+                                                .put("name", name)
+                                                .put("resolution", "${monitor.optInt("width", 0)}x${monitor.optInt("height", 0)}@$rate")
+                                        )
+                                    }
+                                },
+                            )
+                        }
+                    }
+                }
+            }
+        }
     }
-    for (i in 0 until monitors.length()) {
-        val monitor = monitors.optJSONObject(i) ?: continue
-        val focused = monitor.optBoolean("focused", false)
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
+
+    // One text size for the whole desktop: shell, GTK apps and terminals.
+    if (textSize != null) {
+        val px = textSize.optInt("px", 12)
+        val min = textSize.optInt("min", 9)
+        val max = textSize.optInt("max", 20)
+        var slider by remember(px) { mutableStateOf(px.toFloat()) }
+        var dragging by remember { mutableStateOf(false) }
+        LaunchedEffect(px) {
+            if (!dragging) slider = px.toFloat()
+        }
+        Column(
+            verticalArrangement = Arrangement.spacedBy(4.dp),
             modifier = Modifier
                 .fillMaxWidth()
                 .glassPanel(RoundedCornerShape(24.dp))
                 .padding(14.dp),
         ) {
-            BarIconTile("monitor", if (focused) accent else OmarchyMuted, 46.dp, 22.dp)
-            Spacer(Modifier.width(12.dp))
-            Column(Modifier.weight(1f)) {
-                Text(monitor.optString("name", ""), color = OmarchyForeground, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                Text(
-                    "${monitor.optInt("width", 0)}×${monitor.optInt("height", 0)} · ${"%.0f".format(monitor.optDouble("refresh", 0.0))} Hz · scale ${"%.1f".format(monitor.optDouble("scale", 1.0))}",
-                    color = OmarchyMuted,
-                    fontSize = 11.sp,
-                )
-                val description = monitor.optString("description", "")
-                if (description.isNotBlank()) {
-                    Text(description, color = OmarchyMuted.copy(alpha = 0.8f), fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                AssetIcon("keyboard", accent, Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Column(Modifier.weight(1f)) {
+                    Text("Text size", color = OmarchyForeground, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                    Text(
+                        "Shell, apps and terminals · GTK ${"%.2f".format(textSize.optDouble("gtk", 1.0))}× · terminal ${textSize.optInt("terminalPt", 9)} pt",
+                        color = OmarchyMuted,
+                        fontSize = 10.sp,
+                    )
+                }
+                Text("${slider.roundToInt()} px", color = accent, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+            }
+            Slider(
+                value = slider,
+                onValueChange = {
+                    dragging = true
+                    slider = it
+                },
+                onValueChangeFinished = {
+                    dragging = false
+                    onAction(
+                        JSONObject()
+                            .put("action", "text_size")
+                            .put("value", slider.roundToInt())
+                    )
+                },
+                valueRange = min.toFloat()..max.toFloat(),
+                steps = (max - min - 1).coerceAtLeast(0),
+                colors = SliderDefaults.colors(
+                    thumbColor = OmarchyForeground,
+                    activeTrackColor = accent,
+                    inactiveTrackColor = Color.White.copy(alpha = 0.10f),
+                ),
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+    }
+}
+
+// --- agents -----------------------------------------------------------------
+
+private fun formatTokens(count: Long): String = when {
+    count >= 1_000_000 -> "%.1fM".format(count / 1_000_000.0)
+    count >= 1_000 -> "%.1fK".format(count / 1_000.0)
+    else -> count.toString()
+}
+
+@Composable
+private fun AgentsDetail(data: JSONObject, accent: Color) {
+    val providers = data.optJSONArray("providers")
+    val ready = data.optInt("ready", 0)
+    val total = data.optInt("total", 0)
+    if (providers == null || providers.length() == 0) {
+        BarNoticeCard(
+            icon = "agents",
+            title = "No agent usage",
+            body = "Omarchy's agent usage files were not found on the computer.",
+        )
+        return
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+        MiniStat("agents", "Ready", "$ready / $total", accent, Modifier.weight(1f))
+        MiniStat("bolt", "Prompts today", data.optInt("todayPrompts", 0).toString(), accent, Modifier.weight(1f))
+        MiniStat("cpu", "Tokens today", formatTokens(data.optLong("todayTokens", 0)), accent, Modifier.weight(1f))
+    }
+
+    // Ready (in-use) agents first: the ones the user has connected.
+    for (i in 0 until providers.length()) {
+        val provider = providers.optJSONObject(i) ?: continue
+        val name = provider.optString("name", "")
+        val isReady = provider.optBoolean("ready", false)
+        val limits = provider.optJSONArray("limits")
+        val models = provider.optJSONArray("models")
+        val recent = provider.optJSONArray("recent")
+        val statusText = provider.optString("statusText", "")
+        val authHelp = provider.optString("authHelp", "")
+        val tier = provider.optString("tier", "")
+        val todayPrompts = provider.optInt("todayPrompts", 0)
+        val todayTokens = provider.optLong("todayTokens", 0)
+        val hasData = isReady || (limits != null && limits.length() > 0) || todayPrompts > 0 || todayTokens > 0 || statusText.isNotBlank()
+
+        val tint = if (isReady) accent else OmarchyMuted
+        Column(
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .glassPanel(RoundedCornerShape(22.dp))
+                .padding(14.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                BarIconTile("agents", tint, 38.dp, 18.dp)
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(name, color = OmarchyForeground, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        listOfNotNull(
+                            tier.takeIf { it.isNotBlank() },
+                            if (isReady) "Connected" else "Not connected",
+                            if (todayPrompts > 0) "$todayPrompts prompts" else null,
+                            if (todayTokens > 0) formatTokens(todayTokens) + " tokens" else null,
+                        ).joinToString(" · "),
+                        color = OmarchyMuted,
+                        fontSize = 11.sp,
+                    )
+                }
+                if (isReady) {
+                    Text(
+                        "Active",
+                        color = accent,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(accent.copy(alpha = 0.14f))
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                    )
                 }
             }
-            if (focused) {
-                Text(
-                    "Focused",
-                    color = accent,
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(accent.copy(alpha = 0.14f))
-                        .padding(horizontal = 8.dp, vertical = 4.dp),
-                )
+            if (limits != null && limits.length() > 0) {
+                for (k in 0 until limits.length()) {
+                    val limit = limits.optJSONObject(k) ?: continue
+                    val title = limit.optString("title", "Limit")
+                    val percent = limit.optDouble("percent", 0.0)
+                    LimitBar(title = title, percent = percent.toFloat(), accent = accent, resetsAt = limit.optString("resetsAt", ""))
+                }
+            } else if (statusText.isNotBlank()) {
+                Text(statusText, color = OmarchyMuted, fontSize = 11.sp)
+            } else if (!isReady && authHelp.isNotBlank()) {
+                Text(authHelp, color = OmarchyMuted.copy(alpha = 0.85f), fontSize = 10.sp)
+            }
+            if (models != null && models.length() > 0) {
+                for (k in 0 until minOf(models.length(), 3)) {
+                    val model = models.optJSONObject(k) ?: continue
+                    val tokens = model.optLong("tokens", 0)
+                    if (tokens <= 0) continue
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text(model.optString("name", ""), color = OmarchyMuted, fontSize = 11.sp, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(formatTokens(tokens), color = OmarchyForeground, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+                    }
+                }
+            }
+            if (recent != null && recent.length() > 0) {
+                val messages = (0 until recent.length()).map { recent.optJSONObject(it)?.optInt("messages", 0) ?: 0 }
+                if (messages.any { it > 0 }) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.Bottom,
+                        modifier = Modifier.height(26.dp),
+                    ) {
+                        val peak = messages.max().coerceAtLeast(1)
+                        messages.forEach { count ->
+                            val fraction by animateFloatAsState(count / peak.toFloat(), tween(500), label = "day-bar")
+                            Box(
+                                Modifier
+                                    .width(12.dp)
+                                    .height((26f * maxOf(fraction, if (count > 0) 0.12f else 0.04f)).dp)
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .background(if (count > 0) tint.copy(alpha = 0.8f) else Color.White.copy(alpha = 0.08f))
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LimitBar(title: String, percent: Float, accent: Color, resetsAt: String) {
+    val animated by animateFloatAsState((percent / 100f).coerceIn(0f, 1f), tween(600, easing = FastOutSlowInEasing), label = "limit")
+    val tint = when {
+        percent >= 90f -> OmarchyUrgent
+        percent >= 70f -> Color(0xFFE8C47A)
+        else -> accent
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(title, color = OmarchyForeground, fontSize = 12.sp, modifier = Modifier.weight(1f))
+            Text("${percent.roundToInt()}%", color = tint, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+        }
+        Canvas(Modifier.fillMaxWidth().height(8.dp)) {
+            val radius = size.height / 2f
+            drawRoundRect(
+                color = Color.White.copy(alpha = 0.08f),
+                cornerRadius = androidx.compose.ui.geometry.CornerRadius(radius, radius),
+            )
+            drawRoundRect(
+                color = tint,
+                size = Size(size.width * animated, size.height),
+                cornerRadius = androidx.compose.ui.geometry.CornerRadius(radius, radius),
+            )
+        }
+        if (resetsAt.isNotBlank()) {
+            val text = runCatching {
+                val instant = Instant.parse(resetsAt)
+                val local = instant.atZone(ZoneId.systemDefault())
+                "Resets " + local.format(DateTimeFormatter.ofPattern("EEE HH:mm", Locale.ENGLISH))
+            }.getOrDefault("")
+            if (text.isNotBlank()) {
+                Text(text, color = OmarchyMuted, fontSize = 10.sp)
             }
         }
     }

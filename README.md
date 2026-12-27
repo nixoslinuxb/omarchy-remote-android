@@ -32,8 +32,10 @@ for each widget when tapped:
 - **World clocks** — every city of the bar's World clocks widget with live
   seconds, day/night glyph and the offset from the phone's time.
 - **Clock** — a large clock with a seconds ring and tick marks.
-- **Workspaces** — the computer's Hyprland workspaces; tap one to switch the
-  computer to it.
+- **Workspaces** — the workspaces as numbered tabs (1, 2, 3, 4 …) at the top
+  (tap a number to switch the computer to it, with prev/next buttons), and
+  the open applications as icon tiles below. Hold an app tile and drop it on
+  a workspace number to move that window to that workspace.
 - **Audio** — volume ring, slider, mute and step buttons for the default
   output, with the output's name.
 - **Network** — wired/wireless summary with IP, download/upload rates and ping

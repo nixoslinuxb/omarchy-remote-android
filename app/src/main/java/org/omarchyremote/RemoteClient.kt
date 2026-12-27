@@ -1017,10 +1017,15 @@ class RemoteClient(private val pairing: Pairing) {
     fun barDetail(id: String): JSONObject = JSONObject(get("/api/bar/$id"))
 
     /** An application's icon from the computer (PNG), or null when it has none. */
-    fun barIcon(id: String): ByteArray? {
+    fun barIcon(id: String): ByteArray? = barIconAt("/api/bar/omarchy.menu/icon?id=" + java.net.URLEncoder.encode(id, "UTF-8"))
+
+    /** A window's application icon (by window class), or null when unknown. */
+    fun windowIcon(windowClass: String): ByteArray? =
+        barIconAt("/api/bar/omarchy.workspaces/icon?class=" + java.net.URLEncoder.encode(windowClass, "UTF-8"))
+
+    private fun barIconAt(path: String): ByteArray? {
         val request = Request.Builder()
-            .url(pairing.baseUrl + "/api/bar/omarchy.menu/icon?id=" +
-                java.net.URLEncoder.encode(id, "UTF-8"))
+            .url(pairing.baseUrl + path)
             .header("X-Token", pairing.token)
             .build()
         execute(request).use { response ->

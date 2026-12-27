@@ -1468,7 +1468,17 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
 
     /** Loads an application icon (null when the computer has none). */
     fun loadBarIcon(id: String, onDone: (Bitmap?) -> Unit) {
-        val cached = barIconCache[id]
+        loadIconCached("app:" + id, onDone) { active -> active.barIcon(id) }
+    }
+
+    /** Loads the icon of an open window's application (by window class). */
+    fun loadWindowIcon(windowClass: String, onDone: (Bitmap?) -> Unit) {
+        if (windowClass.isBlank()) { onDone(null); return }
+        loadIconCached("win:" + windowClass, onDone) { active -> active.windowIcon(windowClass) }
+    }
+
+    private fun loadIconCached(key: String, onDone: (Bitmap?) -> Unit, fetch: (RemoteClient) -> ByteArray?) {
+        val cached = barIconCache[key]
         when {
             cached is Bitmap -> { onDone(cached); return }
             cached === NO_ICON -> { onDone(null); return }
@@ -1477,11 +1487,11 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch {
             val bitmap = withContext(Dispatchers.IO) {
                 runCatching {
-                    val bytes = active.barIcon(id) ?: return@runCatching null
+                    val bytes = fetch(active) ?: return@runCatching null
                     android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
                 }.getOrNull()
             }
-            barIconCache[id] = bitmap ?: NO_ICON
+            barIconCache[key] = bitmap ?: NO_ICON
             onDone(bitmap)
         }
     }

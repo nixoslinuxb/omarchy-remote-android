@@ -22,6 +22,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -34,6 +35,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
@@ -75,6 +77,11 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
@@ -87,6 +94,7 @@ import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlin.math.roundToInt
+import kotlin.math.max
 
 /**
  * The bar widgets of the computer as native phone pages. The list mirrors the
@@ -101,6 +109,7 @@ fun BarScreen(
     loadList: ((List<BarItem>) -> Unit) -> Unit,
     loadDetail: (String, (JSONObject?) -> Unit) -> Unit,
     loadIcon: (String, (android.graphics.Bitmap?) -> Unit) -> Unit = { _, done -> done(null) },
+    loadWindowIcon: (String, (android.graphics.Bitmap?) -> Unit) -> Unit = { _, done -> done(null) },
     onAction: (String, JSONObject, (JSONObject?) -> Unit) -> Unit,
     onClose: () -> Unit,
 ) {
@@ -163,6 +172,7 @@ fun BarScreen(
                     items = items,
                     loadDetail = loadDetail,
                     loadIcon = loadIcon,
+                    loadWindowIcon = loadWindowIcon,
                     onAction = onAction,
                     onBack = { selected = null },
                 )
@@ -384,6 +394,7 @@ private fun BarDetailPage(
     items: List<BarItem>,
     loadDetail: (String, (JSONObject?) -> Unit) -> Unit,
     loadIcon: (String, (android.graphics.Bitmap?) -> Unit) -> Unit,
+    loadWindowIcon: (String, (android.graphics.Bitmap?) -> Unit) -> Unit,
     onAction: (String, JSONObject, (JSONObject?) -> Unit) -> Unit,
     onBack: () -> Unit,
 ) {
@@ -501,7 +512,7 @@ private fun BarDetailPage(
                             }
                         }
                         when (itemId) {
-                            "omarchy.workspaces" -> WorkspacesDetail(data, accent, act)
+                            "omarchy.workspaces" -> WorkspacesDetail(data, accent, act, loadWindowIcon)
                             "omarchy.audio" -> AudioDetail(data, accent, act)
                             "omarchy.bluetooth" -> BluetoothDetail(data, accent, act, actReply)
                             "omarchy.network" -> NetworkDetail(data, accent, act)
@@ -1277,133 +1288,379 @@ private fun ClockDetail(accent: Color) {
 // --- workspaces ---------------------------------------------------------------
 
 @Composable
-private fun WorkspacesDetail(data: JSONObject, accent: Color, onAction: (JSONObject) -> Unit) {
+private fun WorkspacesDetail(
+    data: JSONObject,
+    accent: Color,
+    onAction: (JSONObject) -> Unit,
+    loadWindowIcon: (String, (android.graphics.Bitmap?) -> Unit) -> Unit,
+) {
+    val activeId = data.optInt("active", 1)
     val spaces = data.optJSONArray("workspaces")
-    val count = spaces?.length() ?: 0
-    if (count == 0) {
-        BarNoticeCard(icon = "grid", title = "No open workspaces", body = "Hyprland reported no workspaces.")
-        return
+    val windowCounts = remember(data) {
+        val counts = HashMap<Int, Int>()
+        val arr = data.optJSONArray("workspaces")
+        if (arr != null) {
+            for (i in 0 until arr.length()) {
+                val s = arr.optJSONObject(i) ?: continue
+                counts[s.optInt("id", 0)] = s.optInt("windows", 0)
+            }
+        }
+        counts
     }
-    Column(
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+    val windows = remember(data) {
+        val list = ArrayList<JSONObject>()
+        val arr = data.optJSONArray("windows")
+        if (arr != null) {
+            for (i in 0 until arr.length()) arr.optJSONObject(i)?.let { list.add(it) }
+        }
+        list
+    }
+    val highest = remember(data) {
+        var maxId = max(4, data.optInt("count", 4))
+        if (spaces != null) {
+            for (i in 0 until spaces.length()) {
+                val s = spaces.optJSONObject(i) ?: continue
+                maxId = max(maxId, s.optInt("id", 0))
+            }
+        }
+        maxId
+    }
+
+    // Drag state: the window being dragged and the finger position in the
+    // page's own coordinates; chip bounds are recorded in the same space.
+    var containerOrigin by remember { mutableStateOf(Offset.Zero) }
+    var chipBounds by remember { mutableStateOf<Map<Int, Rect>>(emptyMap()) }
+    var dragWindow by remember { mutableStateOf<JSONObject?>(null) }
+    var dragPos by remember { mutableStateOf(Offset.Zero) }
+    var hoverTarget by remember { mutableStateOf<Int?>(null) }
+    var dropNotice by remember { mutableStateOf("") }
+
+    Box(
         modifier = Modifier
             .fillMaxWidth()
-            .glassPanel(RoundedCornerShape(26.dp))
-            .padding(16.dp),
+            .onGloballyPositioned { containerOrigin = it.positionInWindow() }
     ) {
-        Text(
-            "Tap a workspace to switch the computer",
-            color = OmarchyMuted,
-            fontSize = 11.sp,
-            modifier = Modifier.padding(bottom = 4.dp),
-        )
-        val perRow = 4
-        var index = 0
-        while (index < count) {
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                for (column in 0 until perRow) {
-                    val position = index + column
-                    if (position < count) {
-                        val space = spaces!!.optJSONObject(position) ?: continue
-                        val id = space.optInt("id", position + 1)
-                        val active = space.optBoolean("active", false)
-                        WorkspaceTile(
-                            id = id,
-                            windows = space.optInt("windows", 0),
-                            active = active,
-                            accent = accent,
-                            modifier = Modifier.weight(1f),
-                            onClick = { onAction(JSONObject().put("action", "focus").put("id", id)) },
+        Column(
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            // --- Workspaces as numbered tabs, 1, 2, 3, 4 ... -------------------
+            Column(
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .glassPanel(RoundedCornerShape(26.dp))
+                    .padding(horizontal = 14.dp, vertical = 14.dp),
+            ) {
+                Text(
+                    "WORKSPACES",
+                    color = OmarchyMuted,
+                    fontSize = 10.sp,
+                    letterSpacing = 1.4.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                ) {
+                    for (id in 1..highest) {
+                        val active = id == activeId
+                        val hovered = hoverTarget == id
+                        val selected = active || hovered
+                        val scale by animateFloatAsState(
+                            when {
+                                hovered -> 1.18f
+                                active -> 1.08f
+                                else -> 1f
+                            },
+                            tween(180),
+                            label = "ws-tab",
                         )
-                    } else {
-                        Spacer(Modifier.weight(1f))
+                        val color = if (selected) accent else Color.White.copy(alpha = 0.08f)
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .size(56.dp)
+                                .graphicsLayer { scaleX = scale; scaleY = scale }
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(
+                                    Brush.verticalGradient(
+                                        if (selected) listOf(accent.copy(alpha = 0.55f), accent.copy(alpha = 0.20f))
+                                        else listOf(Color.White.copy(alpha = 0.10f), Color.White.copy(alpha = 0.03f))
+                                    )
+                                )
+                                .border(
+                                    if (hovered) 2.dp else 1.dp,
+                                    Brush.verticalGradient(
+                                        if (selected) listOf(accent.copy(alpha = 0.95f), Color.White.copy(alpha = 0.35f))
+                                        else listOf(Color.White.copy(alpha = 0.22f), Color.White.copy(alpha = 0.05f))
+                                    ),
+                                    RoundedCornerShape(16.dp),
+                                )
+                                .onGloballyPositioned { coords ->
+                                    val b = coords.boundsInWindow()
+                                    chipBounds = chipBounds + (id to b)
+                                }
+                                .clickable {
+                                    if (!active) onAction(JSONObject().put("action", "focus").put("id", id))
+                                },
+                        ) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text(
+                                    id.toString(),
+                                    color = if (selected) Color.White else OmarchyForeground,
+                                    fontSize = 20.sp,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                                val count = windowCounts[id] ?: 0
+                                if (count > 0) {
+                                    Text(
+                                        if (count == 1) "1 app" else "$count apps",
+                                        color = if (selected) Color.White.copy(alpha = 0.85f) else OmarchyMuted,
+                                        fontSize = 8.sp,
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    GlassIconButton(
+                        icon = "chevron-left",
+                        contentDescription = "Previous workspace",
+                        onClick = { onAction(JSONObject().put("action", "prev")) },
+                        size = 40.dp,
+                        iconSize = 17.dp,
+                    )
+                    GlassIconButton(
+                        icon = "chevron-right",
+                        contentDescription = "Next workspace",
+                        onClick = { onAction(JSONObject().put("action", "next")) },
+                        size = 40.dp,
+                        iconSize = 17.dp,
+                    )
+                    Text(
+                        if (dropNotice.isNotBlank()) dropNotice else "Tap a number to switch",
+                        color = if (dropNotice.isNotBlank()) accent else OmarchyMuted,
+                        fontSize = 11.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
-            index += perRow
+
+            // --- Open applications: hold one and drop it on a workspace ---------
+            Column(
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .glassPanel(RoundedCornerShape(26.dp))
+                    .padding(horizontal = 14.dp, vertical = 14.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "OPEN APPS",
+                        color = OmarchyMuted,
+                        fontSize = 10.sp,
+                        letterSpacing = 1.4.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text(
+                        if (windows.isEmpty()) "none" else "${windows.size}",
+                        color = OmarchyMuted,
+                        fontSize = 11.sp,
+                    )
+                }
+                if (windows.isEmpty()) {
+                    Text("No open windows", color = OmarchyMuted, fontSize = 12.sp)
+                } else {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    ) {
+                        for (window in windows) {
+                            val address = window.optString("address", "")
+                            val ws = window.optInt("workspace", 0)
+                            val className = window.optString("class", "")
+                            val title = window.optString("title", className)
+                            val dragged = dragWindow?.optString("address") == address
+                            WindowAppTile(
+                                address = address,
+                                className = className,
+                                title = title,
+                                workspace = ws,
+                                accent = accent,
+                                loadingIcon = loadWindowIcon,
+                                dragging = dragged,
+                                onDragStart = { positionInWindow ->
+                                    dragWindow = window
+                                    dragPos = positionInWindow
+                                    hoverTarget = null
+                                    dropNotice = ""
+                                },
+                                onDrag = { delta ->
+                                    dragPos = Offset(dragPos.x + delta.x, dragPos.y + delta.y)
+                                    val localX = dragPos.x
+                                    val localY = dragPos.y
+                                    hoverTarget = chipBounds.entries.firstOrNull { (_, rect) ->
+                                        localX >= rect.left && localX <= rect.right &&
+                                            localY >= rect.top && localY <= rect.bottom
+                                    }?.key
+                                },
+                                onDragEnd = {
+                                    val target = hoverTarget
+                                    val targetWindow = dragWindow
+                                    if (target != null && targetWindow != null && targetWindow.optInt("workspace", 0) != target) {
+                                        val addr = targetWindow.optString("address", "")
+                                        val appTitle = targetWindow.optString("title", targetWindow.optString("class", "App"))
+                                        onAction(
+                                            JSONObject()
+                                                .put("action", "move")
+                                                .put("address", addr)
+                                                .put("workspace", target)
+                                        )
+                                        dropNotice = "${appTitle.take(24)} → workspace $target"
+                                    }
+                                    dragWindow = null
+                                    hoverTarget = null
+                                },
+                                onDragCancel = {
+                                    dragWindow = null
+                                    hoverTarget = null
+                                },
+                            )
+                        }
+                    }
+                    Text(
+                        "Hold an app and drop it on a workspace number to move it",
+                        color = OmarchyMuted,
+                        fontSize = 10.sp,
+                    )
+                }
+            }
+
+            val monitor = data.optString("monitor", "")
+            if (monitor.isNotBlank()) {
+                Text("On $monitor", color = OmarchyMuted, fontSize = 11.sp, modifier = Modifier.padding(start = 4.dp))
+            }
         }
-        val monitor = data.optString("monitor", "")
-        if (monitor.isNotBlank()) {
-            Text("On $monitor", color = OmarchyMuted, fontSize = 11.sp, modifier = Modifier.padding(top = 2.dp))
-        }
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.Center,
-            modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
-        ) {
-            GlassIconButton(
-                icon = "chevron-left",
-                contentDescription = "Previous workspace",
-                onClick = { onAction(JSONObject().put("action", "prev")) },
-                size = 46.dp,
-                iconSize = 19.dp,
-            )
-            Spacer(Modifier.width(10.dp))
-            Text("Switch workspace", color = OmarchyMuted, fontSize = 11.sp)
-            Spacer(Modifier.width(10.dp))
-            GlassIconButton(
-                icon = "chevron-right",
-                contentDescription = "Next workspace",
-                onClick = { onAction(JSONObject().put("action", "next")) },
-                size = 46.dp,
-                iconSize = 19.dp,
-            )
+
+        // The icon that follows the finger while dragging.
+        val dragged = dragWindow
+        if (dragged != null) {
+            val local = dragPos - containerOrigin
+            val className = dragged.optString("class", "")
+            var dragIcon by remember(className) { mutableStateOf<android.graphics.Bitmap?>(null) }
+            LaunchedEffect(className) { loadWindowIcon(className) { dragIcon = it } }
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .offset { IntOffset(local.x.roundToInt() - 34.dp.toPx().roundToInt(), local.y.roundToInt() - 34.dp.toPx().roundToInt()) }
+                    .size(68.dp)
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(accent.copy(alpha = 0.28f))
+                    .border(1.5.dp, accent.copy(alpha = 0.9f), RoundedCornerShape(20.dp)),
+            ) {
+                val bitmap = dragIcon
+                if (bitmap != null) {
+                    Image(
+                        bitmap = bitmap.asImageBitmap(),
+                        contentDescription = null,
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier.size(42.dp),
+                    )
+                } else {
+                    AssetIcon("grid", Color.White, Modifier.size(28.dp))
+                }
+            }
         }
     }
 }
 
 @Composable
-private fun WorkspaceTile(
-    id: Int,
-    windows: Int,
-    active: Boolean,
+private fun WindowAppTile(
+    address: String,
+    className: String,
+    title: String,
+    workspace: Int,
     accent: Color,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit,
+    loadingIcon: (String, (android.graphics.Bitmap?) -> Unit) -> Unit,
+    dragging: Boolean,
+    onDragStart: (Offset) -> Unit,
+    onDrag: (Offset) -> Unit,
+    onDragEnd: () -> Unit,
+    onDragCancel: () -> Unit,
 ) {
-    val scale by animateFloatAsState(if (active) 1.05f else 1f, tween(300, easing = FastOutSlowInEasing), label = "ws-scale")
-    val shape = RoundedCornerShape(18.dp)
-    Box(
-        contentAlignment = Alignment.Center,
-        modifier = modifier
-            .aspectRatio(1f)
-            .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-            }
-            .clip(shape)
-            .background(
-                if (active) {
-                    Brush.verticalGradient(listOf(accent.copy(alpha = 0.55f), accent.copy(alpha = 0.18f)))
-                } else {
-                    Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.10f), Color.White.copy(alpha = 0.03f)))
-                }
-            )
-            .border(
-                1.dp,
-                Brush.verticalGradient(
-                    if (active) listOf(accent.copy(alpha = 0.95f), Color.White.copy(alpha = 0.25f))
-                    else listOf(Color.White.copy(alpha = 0.24f), Color.White.copy(alpha = 0.05f))
-                ),
-                shape,
-            )
-            .clickable(onClick = onClick),
+    var icon by remember(className) { mutableStateOf<android.graphics.Bitmap?>(null) }
+    LaunchedEffect(className) { loadingIcon(className) { icon = it } }
+    var tilePosition by remember { mutableStateOf(Offset.Zero) }
+    val scale by animateFloatAsState(if (dragging) 0.86f else 1f, tween(160), label = "app-tile")
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier
+            .width(78.dp)
+            .graphicsLayer { this.scaleX = scale; this.scaleY = scale; alpha = if (dragging) 0.35f else 1f }
+            .onGloballyPositioned { tilePosition = it.positionInWindow() }
+            .pointerInput(address) {
+                detectDragGesturesAfterLongPress(
+                    onDragStart = { start ->
+                        onDragStart(Offset(tilePosition.x + start.x, tilePosition.y + start.y))
+                    },
+                    onDrag = { change, dragAmount ->
+                        change.consume()
+                        onDrag(dragAmount)
+                    },
+                    onDragEnd = { onDragEnd() },
+                    onDragCancel = { onDragCancel() },
+                )
+            },
     ) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(
-                text = id.toString(),
-                color = if (active) Color.White else OmarchyForeground,
-                fontSize = 22.sp,
-                fontWeight = FontWeight.Bold,
-            )
-            Text(
-                text = if (windows == 1) "1 window" else "$windows windows",
-                color = if (active) Color.White.copy(alpha = 0.8f) else OmarchyMuted,
-                fontSize = 8.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .size(56.dp)
+                .clip(RoundedCornerShape(17.dp))
+                .background(
+                    Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.11f), Color.White.copy(alpha = 0.035f)))
+                )
+                .border(
+                    1.dp,
+                    Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.30f), Color.White.copy(alpha = 0.08f))),
+                    RoundedCornerShape(17.dp),
+                ),
+        ) {
+            val bitmap = icon
+            if (bitmap != null) {
+                Image(
+                    bitmap = bitmap.asImageBitmap(),
+                    contentDescription = title,
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.size(34.dp),
+                )
+            } else {
+                AssetIcon("grid", accent, Modifier.size(24.dp))
+            }
         }
+        Spacer(Modifier.height(5.dp))
+        Text(
+            title.ifBlank { className },
+            color = OmarchyForeground,
+            fontSize = 10.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Text(
+            "Workspace $workspace",
+            color = OmarchyMuted,
+            fontSize = 8.sp,
+            maxLines = 1,
+        )
     }
 }
 

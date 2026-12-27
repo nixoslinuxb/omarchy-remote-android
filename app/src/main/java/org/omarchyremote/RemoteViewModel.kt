@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONObject
 import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
@@ -1435,6 +1436,39 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
         val active = client ?: return
         pointerScope.launch {
             withContext(Dispatchers.IO) { runCatching { active.runShortcut(id) } }
+        }
+    }
+
+    /** The computer's bar widgets for the phone's Bar page. */
+    fun loadBar(onDone: (List<BarItem>) -> Unit = {}) {
+        val active = client ?: return
+        viewModelScope.launch {
+            val items = withContext(Dispatchers.IO) {
+                runCatching { active.barItems() }.getOrNull().orEmpty()
+            }
+            onDone(items)
+        }
+    }
+
+    /** Detail data of one bar widget. */
+    fun loadBarDetail(id: String, onDone: (JSONObject?) -> Unit) {
+        val active = client ?: return
+        viewModelScope.launch {
+            val detail = withContext(Dispatchers.IO) {
+                runCatching { active.barDetail(id) }.getOrNull()
+            }
+            onDone(detail)
+        }
+    }
+
+    /** Runs a bar widget action; [onDone] receives the fresh detail if any. */
+    fun barAction(id: String, payload: JSONObject, onDone: (JSONObject?) -> Unit = {}) {
+        val active = client ?: return
+        viewModelScope.launch {
+            val reply = withContext(Dispatchers.IO) {
+                runCatching { active.barAction(id, payload) }.getOrNull()
+            }
+            onDone(reply)
         }
     }
 

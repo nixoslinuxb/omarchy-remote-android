@@ -17,6 +17,33 @@ Android 16 (API 36) only, written in Kotlin with Jetpack Compose.
 Trackpad, the Omarchy keybinding list, browser chords, the terminal page, and the
 trackpad with the phone keyboard open.
 
+## Bar widgets on the phone
+
+The **Bar** button on the remote page (the grid icon) opens the widgets that
+sit on the computer's Omarchy bar as native phone pages: a glass list with one
+SVG icon, the widget's name and a live summary per row, and an animated page
+for each widget when tapped:
+
+- **Weather** — location, animated condition glyph, temperature, feels like,
+  humidity, wind, next 24 hours and a 7-day range chart (Open-Meteo through
+  the computer).
+- **System** — animated rings for CPU / GPU / RAM / disk, temperatures and
+  host details (uptime, cores), refreshed every two seconds.
+- **World clocks** — every city of the bar's World clocks widget with live
+  seconds, day/night glyph and the offset from the phone's time.
+- **Clock** — a large clock with a seconds ring and tick marks.
+- **Workspaces** — the computer's Hyprland workspaces; tap one to switch the
+  computer to it.
+- **Audio** — volume ring, slider, mute and step buttons for the default
+  output, with the output's name.
+- **Network, Bluetooth, Power, Monitors, Keyboard layout, Updates** — summary
+  cards (connections and Wi-Fi signal, connected Bluetooth devices, power
+  profile / battery, monitor modes, active keyboard layout, pending updates).
+
+Pages poll only their own data while open; the list refreshes while visible.
+The data comes from the computer's plugin (`GET /api/bar`, `GET /api/bar/<id>`,
+`POST /api/bar/<id>/action`), so the plugin must be 1.4.38 or newer.
+
 ## Design
 
 - **App icon**: Omarchy's own square mark, taken from the installed asset

@@ -109,6 +109,9 @@ data class PlayerState(
 
 data class Shortcut(val id: Int, val keys: String, val description: String)
 
+/** One widget on the computer's bar, as the phone's Bar page lists it. */
+data class BarItem(val id: String, val title: String, val icon: String, val status: String)
+
 data class ClipboardOut(val id: Long, val text: String)
 
 data class OutboxItem(val id: String, val name: String, val size: Long)
@@ -987,6 +990,37 @@ class RemoteClient(private val pairing: Pairing) {
 
     fun runShortcut(id: Int) {
         post("/api/shortcut", JSONObject().put("id", id).toString())
+    }
+
+    /** The bar widgets on the computer, in bar order, with a live summary. */
+    fun barItems(): List<BarItem> {
+        val root = JSONObject(get("/api/bar"))
+        val array = root.optJSONArray("items") ?: return emptyList()
+        val out = ArrayList<BarItem>(array.length())
+        for (i in 0 until array.length()) {
+            val entry = array.optJSONObject(i) ?: continue
+            val id = entry.optString("id", "")
+            if (id.isBlank()) continue
+            out.add(
+                BarItem(
+                    id = id,
+                    title = entry.optString("title", id),
+                    icon = entry.optString("icon", "grid"),
+                    status = entry.optString("status", ""),
+                )
+            )
+        }
+        return out
+    }
+
+    /** One widget's detail data (weather forecast, stats, clocks, ...). */
+    fun barDetail(id: String): JSONObject = JSONObject(get("/api/bar/$id"))
+
+    /** Runs a widget action (switch workspace, change volume) and returns the
+     *  widget's fresh detail, when the action answers with it. */
+    fun barAction(id: String, payload: JSONObject): JSONObject? {
+        val reply = postJson("/api/bar/$id/action", payload.toString())
+        return runCatching { JSONObject(reply) }.getOrNull()
     }
 
     fun pointerMove(x: Float, y: Float) {

@@ -92,6 +92,7 @@ fun RemoteScreen(
     filesAccess: Boolean = true,
     onOpenFilesAccess: () -> Unit = {},
     onOpenPresent: () -> Unit = {},
+    onOpenBar: () -> Unit = {},
     onDismissDesktopNotification: (String) -> Unit = {},
     onScreenshot: () -> Unit = {},
 ) {
@@ -729,6 +730,14 @@ fun RemoteScreen(
                         else "Take a screenshot of the computer",
                     onClick = onScreenshot,
                     enabled = !state.screenshotBusy,
+                    size = 46.dp,
+                    iconSize = 19.dp,
+                )
+                Spacer(Modifier.width(10.dp))
+                GlassIconButton(
+                    icon = "grid",
+                    contentDescription = "Bar widgets from the computer",
+                    onClick = onOpenBar,
                     size = 46.dp,
                     iconSize = 19.dp,
                 )

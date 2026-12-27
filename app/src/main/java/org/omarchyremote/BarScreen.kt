@@ -1,0 +1,1701 @@
+package org.omarchyremote
+
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
+import org.json.JSONObject
+import java.time.Instant
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.ZoneId
+import java.time.ZonedDateTime
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+import kotlin.math.roundToInt
+
+/**
+ * The bar widgets of the computer as native phone pages. The list mirrors the
+ * computer's bar (in bar order, one glass row per widget with a live summary);
+ * tapping a row opens that widget's own animated page. Everything is drawn on
+ * the phone from JSON the computer sends: only the widget that is open polls
+ * its data, and the page closes back into the list.
+ */
+@Composable
+fun BarScreen(
+    state: RemoteUiState,
+    loadList: ((List<BarItem>) -> Unit) -> Unit,
+    loadDetail: (String, (JSONObject?) -> Unit) -> Unit,
+    onAction: (String, JSONObject, (JSONObject?) -> Unit) -> Unit,
+    onClose: () -> Unit,
+) {
+    var items by remember { mutableStateOf<List<BarItem>>(emptyList()) }
+    var loaded by remember { mutableStateOf(false) }
+    var selected by remember { mutableStateOf<String?>(null) }
+
+    // The list refreshes while it is visible so the summaries stay live; the
+    // detail page polls its own widget, so the list loop pauses while open.
+    LaunchedEffect(selected) {
+        while (selected == null) {
+            loadList { fresh ->
+                items = fresh
+                loaded = true
+            }
+            delay(4000)
+        }
+    }
+
+    Box(Modifier.fillMaxSize()) {
+        LiquidBackdrop()
+        AnimatedContent(
+            targetState = selected,
+            transitionSpec = {
+                if (targetState != null) {
+                    (slideInHorizontally(tween(340, easing = FastOutSlowInEasing)) { it / 3 } +
+                        fadeIn(tween(240)) +
+                        scaleIn(tween(340, easing = FastOutSlowInEasing), initialScale = 0.94f)) togetherWith
+                        (fadeOut(tween(150)) + scaleOut(tween(220), targetScale = 0.96f))
+                } else {
+                    (fadeIn(tween(260)) +
+                        scaleIn(tween(320, easing = FastOutSlowInEasing), initialScale = 0.96f)) togetherWith
+                        (slideOutHorizontally(tween(280, easing = FastOutSlowInEasing)) { it / 3 } +
+                            fadeOut(tween(160)) +
+                            scaleOut(tween(240), targetScale = 0.94f))
+                }
+            },
+            label = "bar-page",
+        ) { target ->
+            if (target == null) {
+                BarListPage(
+                    state = state,
+                    items = items,
+                    loaded = loaded,
+                    onOpen = { selected = it },
+                    onClose = onClose,
+                )
+            } else {
+                BarDetailPage(
+                    itemId = target,
+                    items = items,
+                    loadDetail = loadDetail,
+                    onAction = onAction,
+                    onBack = { selected = null },
+                )
+            }
+        }
+    }
+}
+
+private fun barAccent(id: String): Color = when (id) {
+    "yhcramo.weather" -> Color(0xFF7FB8F0)
+    "yhcramo.system-stats" -> Color(0xFF8FE0A0)
+    "omarchy.elsewhen" -> Color(0xFFB79CFF)
+    "omarchy.clock" -> Color(0xFFE8C47A)
+    "omarchy.workspaces" -> Color(0xFF6FD3E0)
+    "omarchy.audio" -> Color(0xFFF29AC0)
+    "omarchy.network" -> Color(0xFF8FC7FF)
+    "omarchy.bluetooth" -> Color(0xFF7FA8FF)
+    "omarchy.power" -> Color(0xFFA8E06F)
+    "omarchy.monitor" -> Color(0xFFD0B8FF)
+    "omarchy.keyboard-layout" -> Color(0xFFF0A878)
+    "omarchy.system-update" -> Color(0xFFE8D27A)
+    else -> OmarchyForeground
+}
+
+/** A rounded-square glass tile holding one SVG icon, tinted to the widget. */
+@Composable
+private fun BarIconTile(icon: String, tint: Color, size: Dp = 46.dp, iconSize: Dp = 22.dp) {
+    val shape = RoundedCornerShape(size * 0.30f)
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .size(size)
+            .clip(shape)
+            .background(
+                Brush.verticalGradient(
+                    listOf(tint.copy(alpha = 0.30f), tint.copy(alpha = 0.08f))
+                )
+            )
+            .border(
+                1.dp,
+                Brush.verticalGradient(
+                    listOf(Color.White.copy(alpha = 0.32f), Color.White.copy(alpha = 0.06f))
+                ),
+                shape,
+            ),
+    ) {
+        Box(
+            Modifier
+                .matchParentSize()
+                .clip(shape)
+                .background(
+                    Brush.verticalGradient(
+                        0f to Color.White.copy(alpha = 0.10f),
+                        0.45f to Color.Transparent,
+                    )
+                )
+        )
+        AssetIcon(icon, tint, Modifier.size(iconSize))
+    }
+}
+
+// --- selection list -----------------------------------------------------------
+
+@Composable
+private fun BarListPage(
+    state: RemoteUiState,
+    items: List<BarItem>,
+    loaded: Boolean,
+    onOpen: (String) -> Unit,
+    onClose: () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .windowInsetsPadding(WindowInsets.safeDrawing)
+            .padding(horizontal = 20.dp, vertical = 8.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                Modifier
+                    .size(8.dp)
+                    .background(
+                        if (state.connected) OmarchyForeground else OmarchyUrgent,
+                        RoundedCornerShape(4.dp),
+                    )
+            )
+            Spacer(Modifier.width(8.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    text = "BAR",
+                    color = OmarchyMuted,
+                    fontSize = 10.sp,
+                    letterSpacing = 1.4.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                    text = when {
+                        !loaded -> "Reading the computer's bar…"
+                        items.isEmpty() -> "No bar widgets found"
+                        else -> "${items.size} widget${if (items.size == 1) "" else "s"} on the computer"
+                    },
+                    color = OmarchyForeground,
+                    fontSize = 13.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            GlassIconButton(
+                icon = "close",
+                contentDescription = "Back to remote",
+                onClick = onClose,
+                size = 40.dp,
+                iconSize = 16.dp,
+            )
+        }
+
+        Spacer(Modifier.height(14.dp))
+
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            if (loaded && items.isEmpty()) {
+                BarNoticeCard(
+                    icon = "grid",
+                    title = "No bar widgets found",
+                    body = "Update the Omarchy Remote plugin on the computer to 1.4.38 or newer, then reopen this page.",
+                )
+            }
+            items.forEachIndexed { index, item ->
+                BarRow(index = index, item = item, onClick = { onOpen(item.id) })
+            }
+        }
+    }
+}
+
+@Composable
+private fun BarRow(index: Int, item: BarItem, onClick: () -> Unit) {
+    var shown by remember(item.id) { mutableStateOf(false) }
+    LaunchedEffect(item.id) {
+        delay((index * 45L).coerceAtMost(400L))
+        shown = true
+    }
+    val progress by animateFloatAsState(
+        targetValue = if (shown) 1f else 0f,
+        animationSpec = tween(420, easing = FastOutSlowInEasing),
+        label = "bar-row",
+    )
+    val accent = barAccent(item.id)
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .graphicsLayer {
+                alpha = progress
+                translationY = (1f - progress) * 26.dp.toPx()
+            }
+            .glassPanel(RoundedCornerShape(22.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 11.dp),
+    ) {
+        BarIconTile(icon = item.icon, tint = accent, size = 46.dp, iconSize = 22.dp)
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                text = item.title,
+                color = OmarchyForeground,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (item.status.isNotBlank()) {
+                Text(
+                    text = item.status,
+                    color = OmarchyMuted,
+                    fontSize = 12.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(top = 2.dp),
+                )
+            }
+        }
+        AssetIcon("chevron-right", OmarchyMuted.copy(alpha = 0.8f), Modifier.size(16.dp))
+    }
+}
+
+@Composable
+private fun BarNoticeCard(icon: String, title: String, body: String) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .glassPanel(RoundedCornerShape(22.dp))
+            .padding(14.dp),
+    ) {
+        BarIconTile(icon = icon, tint = OmarchyMuted, size = 42.dp, iconSize = 20.dp)
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, color = OmarchyForeground, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+            Text(body, color = OmarchyMuted, fontSize = 12.sp, modifier = Modifier.padding(top = 2.dp))
+        }
+    }
+}
+
+// --- detail page --------------------------------------------------------------
+
+@Composable
+private fun BarDetailPage(
+    itemId: String,
+    items: List<BarItem>,
+    loadDetail: (String, (JSONObject?) -> Unit) -> Unit,
+    onAction: (String, JSONObject, (JSONObject?) -> Unit) -> Unit,
+    onBack: () -> Unit,
+) {
+    val meta = items.firstOrNull { it.id == itemId }
+    val title = meta?.title ?: itemId
+    val icon = meta?.icon ?: "grid"
+    val accent = barAccent(itemId)
+    var detail by remember(itemId) { mutableStateOf<JSONObject?>(null) }
+    var failed by remember(itemId) { mutableStateOf(false) }
+
+    val interval = when (itemId) {
+        "yhcramo.system-stats" -> 2000L
+        "yhcramo.weather" -> 30_000L
+        "omarchy.system-update" -> 20_000L
+        "omarchy.audio" -> 3000L
+        "omarchy.workspaces" -> 3000L
+        else -> 5000L
+    }
+    LaunchedEffect(itemId) {
+        while (true) {
+            loadDetail(itemId) { data ->
+                if (data != null) {
+                    detail = data
+                    failed = false
+                } else {
+                    failed = true
+                }
+            }
+            delay(interval)
+        }
+    }
+
+    val status = when {
+        detail != null -> meta?.status.orEmpty()
+        failed -> "No answer from the computer"
+        else -> "Loading…"
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .windowInsetsPadding(WindowInsets.safeDrawing)
+            .padding(horizontal = 20.dp, vertical = 8.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            GlassIconButton(
+                icon = "back",
+                contentDescription = "Back to bar widgets",
+                onClick = onBack,
+                size = 44.dp,
+                iconSize = 19.dp,
+            )
+            Spacer(Modifier.width(10.dp))
+            BarIconTile(icon = icon, tint = accent, size = 40.dp, iconSize = 19.dp)
+            Spacer(Modifier.width(10.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    text = title.uppercase(Locale.ROOT),
+                    color = OmarchyMuted,
+                    fontSize = 10.sp,
+                    letterSpacing = 1.4.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                    text = status,
+                    color = OmarchyForeground,
+                    fontSize = 13.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+
+        Spacer(Modifier.height(12.dp))
+
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(bottom = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            val data = detail
+            if (data == null) {
+                if (failed) {
+                    BarNoticeCard(
+                        icon = "close",
+                        title = "Could not load $title",
+                        body = "Make sure the computer's service is running and the plugin is up to date.",
+                    )
+                } else {
+                    BarLoadingCard()
+                }
+            } else {
+                when (itemId) {
+                    "yhcramo.weather" -> WeatherDetail(data, accent)
+                    "yhcramo.system-stats" -> SystemDetail(data, accent)
+                    "omarchy.elsewhen" -> ElsewhenDetail(data, accent)
+                    "omarchy.clock" -> ClockDetail(accent)
+                    "omarchy.workspaces" -> WorkspacesDetail(
+                        data = data,
+                        accent = accent,
+                        onFocus = { ws ->
+                            onAction(itemId, JSONObject().put("action", "focus").put("id", ws)) { reply ->
+                                if (reply != null) detail = reply
+                            }
+                        },
+                    )
+                    "omarchy.audio" -> AudioDetail(
+                        data = data,
+                        accent = accent,
+                        onVolume = { payload ->
+                            onAction(itemId, payload) { reply ->
+                                if (reply != null) detail = reply
+                            }
+                        },
+                    )
+                    "omarchy.network" -> NetworkDetail(data, accent)
+                    "omarchy.bluetooth" -> BluetoothDetail(data, accent)
+                    "omarchy.power" -> PowerDetail(data, accent)
+                    "omarchy.monitor" -> MonitorDetail(data, accent)
+                    "omarchy.keyboard-layout" -> KeyboardDetail(data, accent)
+                    "omarchy.system-update" -> UpdateDetail(data, accent)
+                    else -> GenericDetail(data, accent)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BarLoadingCard() {
+    val transition = rememberInfiniteTransition(label = "loading")
+    val pulse by transition.animateFloat(
+        initialValue = 0.35f,
+        targetValue = 0.9f,
+        animationSpec = infiniteRepeatable(tween(900, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+        label = "pulse",
+    )
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .glassPanel(RoundedCornerShape(22.dp))
+            .padding(16.dp),
+    ) {
+        Text("Loading…", color = OmarchyMuted.copy(alpha = pulse), fontSize = 13.sp)
+    }
+}
+
+@Composable
+private fun SectionTitle(text: String) {
+    Text(
+        text = text.uppercase(Locale.ROOT),
+        color = OmarchyMuted,
+        fontSize = 10.sp,
+        letterSpacing = 1.4.sp,
+        fontWeight = FontWeight.SemiBold,
+        modifier = Modifier.padding(top = 4.dp, start = 4.dp),
+    )
+}
+
+@Composable
+private fun MiniStat(
+    icon: String,
+    label: String,
+    value: String,
+    accent: Color,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = modifier
+            .glassPanel(RoundedCornerShape(20.dp))
+            .padding(vertical = 12.dp, horizontal = 8.dp),
+    ) {
+        AssetIcon(icon, accent, Modifier.size(18.dp))
+        Text(label, color = OmarchyMuted, fontSize = 10.sp, modifier = Modifier.padding(top = 6.dp))
+        Text(
+            text = value,
+            color = OmarchyForeground,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(top = 2.dp),
+        )
+    }
+}
+
+/** A circular progress ring with an animated sweep and the value in its centre. */
+@Composable
+private fun ProgressRing(
+    fraction: Float,
+    accent: Color,
+    center: String,
+    caption: String,
+    modifier: Modifier = Modifier,
+    ringSize: Dp = 116.dp,
+) {
+    val animated by animateFloatAsState(
+        targetValue = fraction.coerceIn(0f, 1f),
+        animationSpec = tween(700, easing = FastOutSlowInEasing),
+        label = "ring",
+    )
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = modifier
+            .glassPanel(RoundedCornerShape(24.dp))
+            .padding(vertical = 14.dp, horizontal = 8.dp),
+    ) {
+        Box(contentAlignment = Alignment.Center, modifier = Modifier.size(ringSize)) {
+            Canvas(Modifier.fillMaxSize()) {
+                val stroke = 9.dp.toPx()
+                val inset = stroke / 2f + 1.dp.toPx()
+                val arcSize = Size(size.width - inset * 2, size.height - inset * 2)
+                drawArc(
+                    color = Color.White.copy(alpha = 0.08f),
+                    startAngle = 135f,
+                    sweepAngle = 270f,
+                    useCenter = false,
+                    topLeft = Offset(inset, inset),
+                    size = arcSize,
+                    style = Stroke(width = stroke, cap = StrokeCap.Round),
+                )
+                drawArc(
+                    brush = Brush.sweepGradient(
+                        listOf(accent.copy(alpha = 0.55f), accent, accent.copy(alpha = 0.8f)),
+                        center = Offset(size.width / 2f, size.height / 2f),
+                    ),
+                    startAngle = 135f,
+                    sweepAngle = 270f * animated,
+                    useCenter = false,
+                    topLeft = Offset(inset, inset),
+                    size = arcSize,
+                    style = Stroke(width = stroke, cap = StrokeCap.Round),
+                )
+            }
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(center, color = OmarchyForeground, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                Text(caption, color = OmarchyMuted, fontSize = 10.sp, letterSpacing = 0.8.sp)
+            }
+        }
+    }
+}
+
+// --- weather ------------------------------------------------------------------
+
+private fun weatherIcon(code: Int): String = when (code) {
+    0 -> "sun"
+    1, 2 -> "cloud-sun"
+    3 -> "cloud"
+    45, 48 -> "fog"
+    51, 53, 55, 56, 57 -> "rain"
+    61, 63, 65, 66, 67, 80, 81, 82 -> "rain"
+    71, 73, 75, 77, 85, 86 -> "snow"
+    95, 96, 99 -> "thunder"
+    else -> "cloud"
+}
+
+private fun weatherTint(code: Int): Color = when (weatherIcon(code)) {
+    "sun" -> Color(0xFFF2C86B)
+    "cloud-sun" -> Color(0xFFE8C98F)
+    "cloud", "fog" -> Color(0xFFB9C4CC)
+    "rain" -> Color(0xFF7FB8F0)
+    "snow" -> Color(0xFFC9E4FF)
+    "thunder" -> Color(0xFFD9B86B)
+    else -> Color(0xFFB9C4CC)
+}
+
+/** The weather glyph with a slow, gentle life: the sun turns, clouds drift. */
+@Composable
+private fun AnimatedWeatherGlyph(code: Int, modifier: Modifier = Modifier) {
+    val transition = rememberInfiniteTransition(label = "weather")
+    val phase by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(4200, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+        label = "bob",
+    )
+    val drift by transition.animateFloat(
+        initialValue = -4f,
+        targetValue = 4f,
+        animationSpec = infiniteRepeatable(tween(5200, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+        label = "drift",
+    )
+    val icon = weatherIcon(code)
+    AssetIcon(
+        icon,
+        weatherTint(code),
+        modifier.graphicsLayer {
+            translationX = drift.dp.toPx()
+            translationY = (phase * 3f - 1.5f).dp.toPx()
+            rotationZ = if (icon == "sun" || icon == "cloud-sun") drift * 1.2f else 0f
+        },
+    )
+}
+
+@Composable
+private fun WeatherDetail(data: JSONObject, accent: Color) {
+    val current = data.optJSONObject("current") ?: JSONObject()
+    val where = data.optString("where", "")
+    val temp = if (current.has("temp") && !current.isNull("temp")) current.optDouble("temp", 0.0) else null
+    val apparent = if (current.has("apparent") && !current.isNull("apparent")) current.optDouble("apparent", 0.0) else null
+    val humidity = if (current.has("humidity") && !current.isNull("humidity")) current.optInt("humidity", 0) else null
+    val wind = if (current.has("wind") && !current.isNull("wind")) current.optDouble("wind", 0.0) else null
+    val code = current.optInt("code", 0)
+    val text = current.optString("text", "")
+    val error = data.optString("error", "")
+
+    if (error.isNotBlank()) {
+        BarNoticeCard(icon = "cloud", title = "Weather unavailable", body = error)
+        return
+    }
+
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier
+            .fillMaxWidth()
+            .glassPanel(RoundedCornerShape(28.dp))
+            .padding(horizontal = 18.dp, vertical = 16.dp),
+    ) {
+        Text(
+            text = where.ifBlank { "Weather" },
+            color = OmarchyMuted,
+            fontSize = 13.sp,
+            letterSpacing = 0.4.sp,
+        )
+        AnimatedWeatherGlyph(code, Modifier.size(74.dp).padding(top = 6.dp))
+        if (temp != null) {
+            val shown by animateFloatAsState(
+                targetValue = temp.toFloat(),
+                animationSpec = tween(650, easing = FastOutSlowInEasing),
+                label = "temp",
+            )
+            Text(
+                text = "${shown.roundToInt()}°",
+                color = OmarchyForeground,
+                fontSize = 64.sp,
+                fontWeight = FontWeight.Bold,
+                lineHeight = 68.sp,
+            )
+        }
+        Text(text, color = OmarchyForeground, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+        if (apparent != null) {
+            Text(
+                "Feels like ${apparent.roundToInt()}°",
+                color = OmarchyMuted,
+                fontSize = 12.sp,
+                modifier = Modifier.padding(top = 2.dp),
+            )
+        }
+    }
+
+    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+        MiniStat("drop", "Humidity", humidity?.let { "$it%" } ?: "—", accent, Modifier.weight(1f))
+        MiniStat("wind", "Wind", wind?.let { "${it.roundToInt()} km/h" } ?: "—", accent, Modifier.weight(1f))
+        MiniStat("thermometer", "Feels", apparent?.let { "${it.roundToInt()}°" } ?: "—", accent, Modifier.weight(1f))
+    }
+
+    val hourly = data.optJSONArray("hourly")
+    if (hourly != null && hourly.length() > 0) {
+        SectionTitle("Next 24 hours")
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+        ) {
+            for (i in 0 until hourly.length()) {
+                val entry = hourly.optJSONObject(i) ?: continue
+                val time = entry.optString("time", "")
+                val label = if (time.length >= 16) time.substring(11, 16) else time
+                val entryTemp = if (entry.has("temp") && !entry.isNull("temp")) entry.optDouble("temp", 0.0) else null
+                val entryCode = entry.optInt("code", 0)
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier
+                        .glassPanel(RoundedCornerShape(18.dp))
+                        .padding(horizontal = 11.dp, vertical = 10.dp),
+                ) {
+                    Text(label, color = OmarchyMuted, fontSize = 10.sp)
+                    AssetIcon(weatherIcon(entryCode), weatherTint(entryCode), Modifier.size(22.dp).padding(vertical = 4.dp))
+                    Text(
+                        entryTemp?.let { "${it.roundToInt()}°" } ?: "—",
+                        color = OmarchyForeground,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+            }
+        }
+    }
+
+    val daily = data.optJSONArray("daily")
+    if (daily != null && daily.length() > 0) {
+        SectionTitle("7 days")
+        var weekMin = Double.MAX_VALUE
+        var weekMax = -Double.MAX_VALUE
+        for (i in 0 until daily.length()) {
+            val day = daily.optJSONObject(i) ?: continue
+            if (day.has("min") && !day.isNull("min")) weekMin = minOf(weekMin, day.optDouble("min"))
+            if (day.has("max") && !day.isNull("max")) weekMax = maxOf(weekMax, day.optDouble("max"))
+        }
+        if (weekMax <= weekMin) weekMax = weekMin + 1.0
+        Column(
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .glassPanel(RoundedCornerShape(24.dp))
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+        ) {
+            for (i in 0 until daily.length()) {
+                val day = daily.optJSONObject(i) ?: continue
+                val date = day.optString("date", "")
+                val dayName = runCatching {
+                    LocalDate.parse(date).format(DateTimeFormatter.ofPattern("EEE", Locale.ENGLISH))
+                }.getOrDefault(date)
+                val dayCode = day.optInt("code", 0)
+                val low = if (day.has("min") && !day.isNull("min")) day.optDouble("min") else null
+                val high = if (day.has("max") && !day.isNull("max")) day.optDouble("max") else null
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(dayName, color = OmarchyForeground, fontSize = 13.sp, modifier = Modifier.width(44.dp))
+                    AssetIcon(weatherIcon(dayCode), weatherTint(dayCode), Modifier.size(20.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        low?.let { "${it.roundToInt()}°" } ?: "—",
+                        color = OmarchyMuted,
+                        fontSize = 12.sp,
+                        modifier = Modifier.width(34.dp),
+                        textAlign = TextAlign.End,
+                    )
+                    TempRangeBar(
+                        low = low ?: weekMin,
+                        high = high ?: weekMax,
+                        weekMin = weekMin,
+                        weekMax = weekMax,
+                        accent = accent,
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(horizontal = 10.dp),
+                    )
+                    Text(
+                        high?.let { "${it.roundToInt()}°" } ?: "—",
+                        color = OmarchyForeground,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.width(34.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TempRangeBar(
+    low: Double,
+    high: Double,
+    weekMin: Double,
+    weekMax: Double,
+    accent: Color,
+    modifier: Modifier = Modifier,
+) {
+    val span = (weekMax - weekMin).coerceAtLeast(0.1)
+    val startFraction = ((low - weekMin) / span).toFloat().coerceIn(0f, 1f)
+    val endFraction = ((high - weekMin) / span).toFloat().coerceIn(0f, 1f)
+    val animatedEnd by animateFloatAsState(endFraction, tween(600, easing = FastOutSlowInEasing), label = "range-end")
+    val animatedStart by animateFloatAsState(startFraction, tween(600, easing = FastOutSlowInEasing), label = "range-start")
+    Canvas(modifier.fillMaxWidth().height(8.dp)) {
+        val radius = size.height / 2f
+        drawRoundRect(
+            color = Color.White.copy(alpha = 0.08f),
+            cornerRadius = androidx.compose.ui.geometry.CornerRadius(radius, radius),
+        )
+        val left = size.width * animatedStart
+        val right = (size.width * animatedEnd).coerceAtLeast(left + size.height)
+        drawRoundRect(
+            brush = Brush.horizontalGradient(
+                listOf(Color(0xFF6FA8E8), accent, Color(0xFFE8B26B)),
+                startX = left,
+                endX = right,
+            ),
+            topLeft = Offset(left, 0f),
+            size = Size(right - left, size.height),
+            cornerRadius = androidx.compose.ui.geometry.CornerRadius(radius, radius),
+        )
+    }
+}
+
+// --- system stats ---------------------------------------------------------------
+
+private fun formatUptime(seconds: Long): String {
+    val days = seconds / 86400
+    val hours = (seconds % 86400) / 3600
+    val minutes = (seconds % 3600) / 60
+    return when {
+        days > 0 -> "${days}d ${hours}h"
+        hours > 0 -> "${hours}h ${minutes}m"
+        else -> "${minutes}m"
+    }
+}
+
+@Composable
+private fun SystemDetail(data: JSONObject, accent: Color) {
+    val cpu = data.optJSONObject("cpu") ?: JSONObject()
+    val gpu = data.optJSONObject("gpu") ?: JSONObject()
+    val ram = data.optJSONObject("ram") ?: JSONObject()
+    val disk = data.optJSONObject("disk") ?: JSONObject()
+
+    fun num(obj: JSONObject, key: String): Double? =
+        if (obj.has(key) && !obj.isNull(key)) runCatching { obj.getDouble(key) }.getOrNull() else null
+
+    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+        ProgressRing(
+            fraction = (num(cpu, "percent") ?: 0.0).toFloat() / 100f,
+            accent = Color(0xFF8FE0A0),
+            center = num(cpu, "percent")?.let { "${it.roundToInt()}%" } ?: "—",
+            caption = "CPU",
+            modifier = Modifier.weight(1f),
+        )
+        ProgressRing(
+            fraction = (num(gpu, "percent") ?: 0.0).toFloat() / 100f,
+            accent = Color(0xFFB79CFF),
+            center = num(gpu, "percent")?.let { "${it.roundToInt()}%" } ?: "—",
+            caption = "GPU",
+            modifier = Modifier.weight(1f),
+        )
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+        ProgressRing(
+            fraction = (num(ram, "percent") ?: 0.0).toFloat() / 100f,
+            accent = Color(0xFFE8C47A),
+            center = num(ram, "percent")?.let { "${it.roundToInt()}%" } ?: "—",
+            caption = "RAM",
+            modifier = Modifier.weight(1f),
+        )
+        ProgressRing(
+            fraction = (num(disk, "percent") ?: 0.0).toFloat() / 100f,
+            accent = Color(0xFF6FD3E0),
+            center = num(disk, "percent")?.let { "${it.roundToInt()}%" } ?: "—",
+            caption = "DISK",
+            modifier = Modifier.weight(1f),
+        )
+    }
+
+    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+        MiniStat("thermometer", "CPU temp", num(cpu, "temp")?.let { "${it.roundToInt()}°" } ?: "—", Color(0xFF8FE0A0), Modifier.weight(1f))
+        MiniStat("thermometer", "GPU temp", num(gpu, "temp")?.let { "${it.roundToInt()}°" } ?: "—", Color(0xFFB79CFF), Modifier.weight(1f))
+        MiniStat("disk", "Disk temp", num(disk, "temp")?.let { "${it.roundToInt()}°" } ?: "—", Color(0xFF6FD3E0), Modifier.weight(1f))
+    }
+
+    Column(
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .glassPanel(RoundedCornerShape(22.dp))
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+    ) {
+        InfoRow("RAM", "${num(ram, "used")?.let { "%.1f".format(it) } ?: "—"} / ${num(ram, "total")?.let { "%.1f".format(it) } ?: "—"} GB")
+        InfoRow("Disk", "${num(disk, "used")?.let { "%.1f".format(it) } ?: "—"} / ${num(disk, "total")?.let { "%.1f".format(it) } ?: "—"} GB")
+        InfoRow("Cores", "${cpu.optInt("cores", 0)}")
+        InfoRow("Uptime", data.optLong("uptime", 0).takeIf { it > 0 }?.let { formatUptime(it) } ?: "—")
+        InfoRow("Host", data.optString("host", "—"))
+    }
+
+    val gpuName = gpu.optString("name", "")
+    if (gpuName.isNotBlank()) {
+        Text(gpuName, color = OmarchyMuted, fontSize = 11.sp, modifier = Modifier.padding(start = 4.dp))
+    }
+}
+
+@Composable
+private fun InfoRow(label: String, value: String) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, color = OmarchyMuted, fontSize = 12.sp, modifier = Modifier.weight(1f))
+        Text(value, color = OmarchyForeground, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+    }
+}
+
+// --- world clocks -------------------------------------------------------------
+
+@Composable
+private fun ElsewhenDetail(data: JSONObject, accent: Color) {
+    val cities = data.optJSONArray("cities")
+    var now by remember { mutableStateOf(Instant.now()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            now = Instant.now()
+            delay(1000)
+        }
+    }
+    if (cities == null || cities.length() == 0) {
+        BarNoticeCard(icon = "globe", title = "No cities configured", body = "Add cities to the World clocks widget on the computer's bar.")
+        return
+    }
+    val localZone = ZoneId.systemDefault()
+    val localHour = LocalDateTime.now().hour
+    for (i in 0 until cities.length()) {
+        val city = cities.optJSONObject(i) ?: continue
+        val name = city.optString("name", "")
+        val zone = runCatching { ZoneId.of(city.optString("zone", "UTC")) }.getOrElse { ZoneId.of("UTC") }
+        val time = ZonedDateTime.ofInstant(now, zone)
+        // Hours between the city and this phone, rounded to whole hours.
+        val offsetSeconds = zone.rules.getOffset(now).totalSeconds - localZone.rules.getOffset(now).totalSeconds
+        val offsetHours = offsetSeconds / 3600.0
+        val offsetText = when {
+            offsetSeconds == 0 -> "Same time"
+            offsetSeconds > 0 -> "+${"%.1f".format(offsetHours).removeSuffix(".0")}h"
+            else -> "${"%.1f".format(offsetHours).removeSuffix(".0")}h"
+        }
+        val night = time.hour < 6 || time.hour >= 18
+        val timeText = time.format(DateTimeFormatter.ofPattern("HH:mm"))
+        val secondsText = time.format(DateTimeFormatter.ofPattern(":ss"))
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .glassPanel(RoundedCornerShape(22.dp))
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+        ) {
+            BarIconTile(
+                icon = if (night) "moon" else "sun",
+                tint = if (night) Color(0xFF9DB8FF) else Color(0xFFF2C86B),
+                size = 44.dp,
+                iconSize = 20.dp,
+            )
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(name, color = OmarchyForeground, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                Text(
+                    time.format(DateTimeFormatter.ofPattern("EEE, d MMM", Locale.ENGLISH)) +
+                        "  ·  " + offsetText + if (time.toLocalDate() != LocalDate.now(localZone)) "  ·  ${if (time.toLocalDate().isAfter(LocalDate.now(localZone))) "Tomorrow" else "Yesterday"}" else "",
+                    color = OmarchyMuted,
+                    fontSize = 11.sp,
+                )
+            }
+            Row(verticalAlignment = Alignment.Bottom) {
+                Text(
+                    timeText,
+                    color = OmarchyForeground,
+                    fontSize = 26.sp,
+                    fontWeight = FontWeight.Bold,
+                    textAlign = TextAlign.End,
+                )
+                Text(
+                    secondsText,
+                    color = accent,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(bottom = 4.dp),
+                )
+            }
+        }
+    }
+    Text(
+        "Local time is ${LocalDateTime.now(localZone).format(DateTimeFormatter.ofPattern("HH:mm"))}",
+        color = OmarchyMuted,
+        fontSize = 11.sp,
+        modifier = Modifier.padding(start = 4.dp),
+    )
+}
+
+// --- clock --------------------------------------------------------------------
+
+@Composable
+private fun ClockDetail(accent: Color) {
+    var now by remember { mutableStateOf(LocalDateTime.now()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            now = LocalDateTime.now()
+            delay(250)
+        }
+    }
+    val seconds = now.second + now.nano / 1_000_000_000f
+    val fraction = seconds / 60f
+    val animated by animateFloatAsState(fraction, tween(220), label = "seconds")
+    val blink = seconds % 2f < 1f
+
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier
+            .fillMaxWidth()
+            .glassPanel(RoundedCornerShape(28.dp))
+            .padding(vertical = 26.dp, horizontal = 16.dp),
+    ) {
+        Box(contentAlignment = Alignment.Center, modifier = Modifier.size(230.dp)) {
+            Canvas(Modifier.fillMaxSize()) {
+                val stroke = 5.dp.toPx()
+                val inset = stroke / 2f + 2.dp.toPx()
+                val arcSize = Size(size.width - inset * 2, size.height - inset * 2)
+                // 60 ticks around the face; the elapsed seconds glow.
+                for (tick in 0 until 60) {
+                    val angle = Math.toRadians(tick * 6.0 - 90.0)
+                    val radius = size.minDimension / 2f - inset
+                    val inner = radius - if (tick % 5 == 0) 12.dp.toPx() else 6.dp.toPx()
+                    val center = Offset(size.width / 2f, size.height / 2f)
+                    val start = Offset(
+                        center.x + (radius * kotlin.math.cos(angle)).toFloat(),
+                        center.y + (radius * kotlin.math.sin(angle)).toFloat(),
+                    )
+                    val end = Offset(
+                        center.x + (inner * kotlin.math.cos(angle)).toFloat(),
+                        center.y + (inner * kotlin.math.sin(angle)).toFloat(),
+                    )
+                    drawLine(
+                        color = if (tick <= (seconds).toInt()) accent.copy(alpha = 0.85f) else Color.White.copy(alpha = 0.14f),
+                        start = start,
+                        end = end,
+                        strokeWidth = if (tick % 5 == 0) 2.2.dp.toPx() else 1.3.dp.toPx(),
+                        cap = StrokeCap.Round,
+                    )
+                }
+                drawArc(
+                    color = accent.copy(alpha = 0.9f),
+                    startAngle = -90f,
+                    sweepAngle = 360f * animated,
+                    useCenter = false,
+                    topLeft = Offset(inset + 18.dp.toPx(), inset + 18.dp.toPx()),
+                    size = Size(arcSize.width - 36.dp.toPx(), arcSize.height - 36.dp.toPx()),
+                    style = Stroke(width = stroke, cap = StrokeCap.Round),
+                )
+            }
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        now.format(DateTimeFormatter.ofPattern("HH")),
+                        color = OmarchyForeground,
+                        fontSize = 58.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Text(
+                        ":",
+                        color = OmarchyForeground.copy(alpha = if (blink) 0.95f else 0.25f),
+                        fontSize = 58.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Text(
+                        now.format(DateTimeFormatter.ofPattern("mm")),
+                        color = OmarchyForeground,
+                        fontSize = 58.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+                Text(
+                    now.format(DateTimeFormatter.ofPattern("EEEE, d MMMM yyyy", Locale.ENGLISH)),
+                    color = OmarchyMuted,
+                    fontSize = 12.sp,
+                )
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+        Text(
+            now.format(DateTimeFormatter.ofPattern("HH:mm:ss")),
+            color = OmarchyMuted,
+            fontSize = 13.sp,
+            letterSpacing = 1.2.sp,
+        )
+    }
+}
+
+// --- workspaces ---------------------------------------------------------------
+
+@Composable
+private fun WorkspacesDetail(data: JSONObject, accent: Color, onFocus: (Int) -> Unit) {
+    val spaces = data.optJSONArray("workspaces")
+    val count = spaces?.length() ?: 0
+    if (count == 0) {
+        BarNoticeCard(icon = "grid", title = "No open workspaces", body = "Hyprland reported no workspaces.")
+        return
+    }
+    Column(
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .glassPanel(RoundedCornerShape(26.dp))
+            .padding(16.dp),
+    ) {
+        Text(
+            "Tap a workspace to switch the computer",
+            color = OmarchyMuted,
+            fontSize = 11.sp,
+            modifier = Modifier.padding(bottom = 4.dp),
+        )
+        val perRow = 4
+        var index = 0
+        while (index < count) {
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                for (column in 0 until perRow) {
+                    val position = index + column
+                    if (position < count) {
+                        val space = spaces!!.optJSONObject(position) ?: continue
+                        val id = space.optInt("id", position + 1)
+                        val active = space.optBoolean("active", false)
+                        WorkspaceTile(
+                            id = id,
+                            windows = space.optInt("windows", 0),
+                            active = active,
+                            accent = accent,
+                            modifier = Modifier.weight(1f),
+                            onClick = { onFocus(id) },
+                        )
+                    } else {
+                        Spacer(Modifier.weight(1f))
+                    }
+                }
+            }
+            index += perRow
+        }
+        val monitor = data.optString("monitor", "")
+        if (monitor.isNotBlank()) {
+            Text("On $monitor", color = OmarchyMuted, fontSize = 11.sp, modifier = Modifier.padding(top = 2.dp))
+        }
+    }
+}
+
+@Composable
+private fun WorkspaceTile(
+    id: Int,
+    windows: Int,
+    active: Boolean,
+    accent: Color,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    val scale by animateFloatAsState(if (active) 1.05f else 1f, tween(300, easing = FastOutSlowInEasing), label = "ws-scale")
+    val shape = RoundedCornerShape(18.dp)
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier
+            .aspectRatio(1f)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .clip(shape)
+            .background(
+                if (active) {
+                    Brush.verticalGradient(listOf(accent.copy(alpha = 0.55f), accent.copy(alpha = 0.18f)))
+                } else {
+                    Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.10f), Color.White.copy(alpha = 0.03f)))
+                }
+            )
+            .border(
+                1.dp,
+                Brush.verticalGradient(
+                    if (active) listOf(accent.copy(alpha = 0.95f), Color.White.copy(alpha = 0.25f))
+                    else listOf(Color.White.copy(alpha = 0.24f), Color.White.copy(alpha = 0.05f))
+                ),
+                shape,
+            )
+            .clickable(onClick = onClick),
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(
+                text = id.toString(),
+                color = if (active) Color.White else OmarchyForeground,
+                fontSize = 22.sp,
+                fontWeight = FontWeight.Bold,
+            )
+            Text(
+                text = if (windows == 1) "1 window" else "$windows windows",
+                color = if (active) Color.White.copy(alpha = 0.8f) else OmarchyMuted,
+                fontSize = 8.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+// --- audio --------------------------------------------------------------------
+
+@Composable
+private fun AudioDetail(data: JSONObject, accent: Color, onVolume: (JSONObject) -> Unit) {
+    val volume = data.optInt("volume", 0)
+    val muted = data.optBoolean("muted", false)
+    val sink = data.optString("sink", "")
+    var slider by remember { mutableStateOf(volume.toFloat()) }
+    var dragging by remember { mutableStateOf(false) }
+    LaunchedEffect(volume, muted) {
+        if (!dragging) slider = volume.toFloat()
+    }
+    val animated by animateFloatAsState(slider.coerceIn(0f, 100f) / 100f, tween(250), label = "vol")
+
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier
+            .fillMaxWidth()
+            .glassPanel(RoundedCornerShape(28.dp))
+            .padding(vertical = 18.dp, horizontal = 18.dp),
+    ) {
+        Box(contentAlignment = Alignment.Center, modifier = Modifier.size(150.dp)) {
+            Canvas(Modifier.fillMaxSize()) {
+                val stroke = 10.dp.toPx()
+                val inset = stroke / 2f + 1.dp.toPx()
+                val arcSize = Size(size.width - inset * 2, size.height - inset * 2)
+                drawArc(
+                    color = Color.White.copy(alpha = 0.08f),
+                    startAngle = 135f,
+                    sweepAngle = 270f,
+                    useCenter = false,
+                    topLeft = Offset(inset, inset),
+                    size = arcSize,
+                    style = Stroke(width = stroke, cap = StrokeCap.Round),
+                )
+                drawArc(
+                    color = if (muted) OmarchyUrgent else accent,
+                    startAngle = 135f,
+                    sweepAngle = 270f * animated,
+                    useCenter = false,
+                    topLeft = Offset(inset, inset),
+                    size = arcSize,
+                    style = Stroke(width = stroke, cap = StrokeCap.Round),
+                )
+            }
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                AssetIcon(
+                    if (muted) "mute" else "volume-up",
+                    if (muted) OmarchyUrgent else accent,
+                    Modifier.size(24.dp),
+                )
+                Text(
+                    if (muted) "Muted" else "${slider.roundToInt()}%",
+                    color = OmarchyForeground,
+                    fontSize = 24.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(top = 4.dp),
+                )
+            }
+        }
+        Slider(
+            value = slider,
+            onValueChange = {
+                dragging = true
+                slider = it
+            },
+            onValueChangeFinished = {
+                dragging = false
+                onVolume(JSONObject().put("action", "set").put("value", slider.roundToInt()))
+            },
+            valueRange = 0f..100f,
+            colors = SliderDefaults.colors(
+                thumbColor = OmarchyForeground,
+                activeTrackColor = accent,
+                inactiveTrackColor = Color.White.copy(alpha = 0.10f),
+            ),
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            GlassIconButton(
+                icon = "volume-down",
+                contentDescription = "Volume down",
+                onClick = { onVolume(JSONObject().put("action", "down")) },
+                size = 46.dp,
+                iconSize = 18.dp,
+            )
+            GlassIconButton(
+                icon = if (muted) "mute" else "volume-up",
+                contentDescription = if (muted) "Unmute" else "Mute",
+                onClick = { onVolume(JSONObject().put("action", "mute")) },
+                size = 46.dp,
+                iconSize = 18.dp,
+                emphasised = muted,
+                tint = if (muted) OmarchyUrgent else OmarchyForeground,
+            )
+            GlassIconButton(
+                icon = "volume-up",
+                contentDescription = "Volume up",
+                onClick = { onVolume(JSONObject().put("action", "up")) },
+                size = 46.dp,
+                iconSize = 18.dp,
+            )
+        }
+        if (sink.isNotBlank()) {
+            Text(sink, color = OmarchyMuted, fontSize = 12.sp, modifier = Modifier.padding(top = 12.dp))
+        }
+    }
+}
+
+// --- network --------------------------------------------------------------------
+
+@Composable
+private fun NetworkDetail(data: JSONObject, accent: Color) {
+    val connections = data.optJSONArray("connections")
+    val wifi = data.optJSONObject("wifi")
+    val ip = data.optString("ip", "")
+
+    if (wifi != null) {
+        val signal = wifi.optInt("signal", 0)
+        val signalAnim by animateFloatAsState(signal / 100f, tween(600), label = "signal")
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .glassPanel(RoundedCornerShape(24.dp))
+                .padding(14.dp),
+        ) {
+            BarIconTile("wifi", accent, 46.dp, 22.dp)
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(wifi.optString("ssid", "Wi-Fi"), color = OmarchyForeground, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                Text(
+                    "Signal $signal%" + wifi.optString("security", "").let { if (it.isBlank()) "" else " · $it" },
+                    color = OmarchyMuted,
+                    fontSize = 11.sp,
+                )
+            }
+            Row(
+                verticalAlignment = Alignment.Bottom,
+                horizontalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
+                for (bar in 0 until 4) {
+                    val lit = signalAnim > (bar + 1) * 0.22f
+                    val height = (8 + bar * 5).dp
+                    Box(
+                        Modifier
+                            .width(5.dp)
+                            .height(height)
+                            .clip(RoundedCornerShape(3.dp))
+                            .background(if (lit) accent else Color.White.copy(alpha = 0.12f))
+                    )
+                }
+            }
+        }
+    }
+
+    if (connections != null && connections.length() > 0) {
+        SectionTitle("Active connections")
+        for (i in 0 until connections.length()) {
+            val entry = connections.optJSONObject(i) ?: continue
+            val type = entry.optString("type", "")
+            val icon = when {
+                type.contains("wireless") || type.contains("wifi") -> "wifi"
+                type.contains("ethernet") -> "monitor"
+                type.contains("loopback") -> "refresh"
+                type.contains("bluetooth") -> "bluetooth"
+                else -> "globe"
+            }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .glassPanel(RoundedCornerShape(20.dp))
+                    .padding(horizontal = 14.dp, vertical = 11.dp),
+            ) {
+                AssetIcon(icon, accent, Modifier.size(20.dp))
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(entry.optString("name", ""), color = OmarchyForeground, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    Text("${entry.optString("device", "")} · ${type.replace("802-3-", "")}", color = OmarchyMuted, fontSize = 11.sp)
+                }
+            }
+        }
+    }
+
+    if (ip.isNotBlank()) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .glassPanel(RoundedCornerShape(20.dp))
+                .padding(horizontal = 14.dp, vertical = 11.dp),
+        ) {
+            AssetIcon("globe", accent, Modifier.size(20.dp))
+            Spacer(Modifier.width(12.dp))
+            Text("IPv4", color = OmarchyMuted, fontSize = 12.sp, modifier = Modifier.weight(1f))
+            Text(ip, color = OmarchyForeground, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+        }
+    }
+}
+
+// --- bluetooth ------------------------------------------------------------------
+
+@Composable
+private fun BluetoothDetail(data: JSONObject, accent: Color) {
+    val powered = data.optBoolean("powered", false)
+    val alias = data.optString("alias", "")
+    val mac = data.optString("mac", "")
+    val connected = data.optJSONArray("connected")
+
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .glassPanel(RoundedCornerShape(24.dp))
+            .padding(14.dp),
+    ) {
+        BarIconTile("bluetooth", if (powered) accent else OmarchyMuted, 46.dp, 22.dp)
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(alias.ifBlank { "Bluetooth" }, color = OmarchyForeground, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+            Text(mac, color = OmarchyMuted, fontSize = 11.sp)
+        }
+        Text(
+            if (powered) "On" else "Off",
+            color = if (powered) accent else OmarchyMuted,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier
+                .clip(RoundedCornerShape(10.dp))
+                .background(Color.White.copy(alpha = 0.08f))
+                .padding(horizontal = 10.dp, vertical = 5.dp),
+        )
+    }
+
+    SectionTitle(if ((connected?.length() ?: 0) > 0) "Connected" else "Nothing connected")
+    if (connected != null && connected.length() > 0) {
+        for (i in 0 until connected.length()) {
+            val device = connected.optJSONObject(i) ?: continue
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .glassPanel(RoundedCornerShape(20.dp))
+                    .padding(horizontal = 14.dp, vertical = 11.dp),
+            ) {
+                BarIconTile("bluetooth", accent, 36.dp, 17.dp)
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(device.optString("name", ""), color = OmarchyForeground, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    Text(device.optString("mac", ""), color = OmarchyMuted, fontSize = 11.sp)
+                }
+            }
+        }
+    }
+}
+
+// --- power --------------------------------------------------------------------
+
+@Composable
+private fun PowerDetail(data: JSONObject, accent: Color) {
+    val battery = data.optJSONObject("battery")
+    val profile = data.optString("profile", "")
+    if (battery != null) {
+        val percent = battery.optInt("percent", 0)
+        val status = battery.optString("status", "")
+        val charging = status.equals("Charging", ignoreCase = true) || status.equals("Full", ignoreCase = true)
+        val pulse = rememberInfiniteTransition(label = "charge")
+        val glow by pulse.animateFloat(
+            initialValue = 0.6f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(tween(1100), RepeatMode.Reverse),
+            label = "glow",
+        )
+        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
+            ProgressRing(
+                fraction = percent / 100f,
+                accent = if (charging) Color(0xFFA8E06F) else accent,
+                center = "$percent%",
+                caption = status.uppercase(Locale.ROOT),
+                ringSize = 150.dp,
+                modifier = Modifier.fillMaxWidth(0.7f),
+            )
+            if (charging) {
+                Text(
+                    "Charging",
+                    color = Color(0xFFA8E06F).copy(alpha = glow),
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(top = 6.dp),
+                )
+            }
+        }
+    }
+    if (profile.isNotBlank()) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .glassPanel(RoundedCornerShape(22.dp))
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+        ) {
+            BarIconTile("bolt", accent, 42.dp, 20.dp)
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text("Power profile", color = OmarchyMuted, fontSize = 11.sp)
+                Text(profile.replaceFirstChar { it.uppercase() }, color = OmarchyForeground, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+            }
+        }
+    }
+    if (battery == null && profile.isBlank()) {
+        BarNoticeCard(icon = "battery", title = "No battery", body = "This computer runs on AC power.")
+    }
+}
+
+// --- monitors -------------------------------------------------------------------
+
+@Composable
+private fun MonitorDetail(data: JSONObject, accent: Color) {
+    val monitors = data.optJSONArray("monitors")
+    if (monitors == null || monitors.length() == 0) {
+        BarNoticeCard(icon = "monitor", title = "No monitors", body = "Hyprland reported no monitors.")
+        return
+    }
+    for (i in 0 until monitors.length()) {
+        val monitor = monitors.optJSONObject(i) ?: continue
+        val focused = monitor.optBoolean("focused", false)
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .glassPanel(RoundedCornerShape(24.dp))
+                .padding(14.dp),
+        ) {
+            BarIconTile("monitor", if (focused) accent else OmarchyMuted, 46.dp, 22.dp)
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(monitor.optString("name", ""), color = OmarchyForeground, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                Text(
+                    "${monitor.optInt("width", 0)}×${monitor.optInt("height", 0)} · ${"%.0f".format(monitor.optDouble("refresh", 0.0))} Hz · scale ${"%.1f".format(monitor.optDouble("scale", 1.0))}",
+                    color = OmarchyMuted,
+                    fontSize = 11.sp,
+                )
+                val description = monitor.optString("description", "")
+                if (description.isNotBlank()) {
+                    Text(description, color = OmarchyMuted.copy(alpha = 0.8f), fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+            if (focused) {
+                Text(
+                    "Focused",
+                    color = accent,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(accent.copy(alpha = 0.14f))
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                )
+            }
+        }
+    }
+}
+
+// --- keyboard layout ------------------------------------------------------------
+
+@Composable
+private fun KeyboardDetail(data: JSONObject, accent: Color) {
+    val layout = data.optString("layout", "").ifBlank { "—" }
+    val keyboards = data.optJSONArray("keyboards")
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier
+            .fillMaxWidth()
+            .glassPanel(RoundedCornerShape(28.dp))
+            .padding(vertical = 20.dp),
+    ) {
+        Text("ACTIVE LAYOUT", color = OmarchyMuted, fontSize = 10.sp, letterSpacing = 1.4.sp, fontWeight = FontWeight.SemiBold)
+        Spacer(Modifier.height(10.dp))
+        BarIconTile("keyboard", accent, 74.dp, 34.dp)
+        Spacer(Modifier.height(8.dp))
+        Text(layout.uppercase(Locale.ROOT), color = OmarchyForeground, fontSize = 34.sp, fontWeight = FontWeight.Bold)
+    }
+    if (keyboards != null && keyboards.length() > 0) {
+        SectionTitle("Keyboards")
+        for (i in 0 until keyboards.length()) {
+            val keyboard = keyboards.optJSONObject(i) ?: continue
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .glassPanel(RoundedCornerShape(18.dp))
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+            ) {
+                Text(
+                    keyboard.optString("name", ""),
+                    color = OmarchyForeground,
+                    fontSize = 12.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    keyboard.optString("layout", "").uppercase(Locale.ROOT),
+                    color = accent,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+        }
+    }
+}
+
+// --- system update ---------------------------------------------------------------
+
+@Composable
+private fun UpdateDetail(data: JSONObject, accent: Color) {
+    val available = data.optBoolean("available", false)
+    val transition = rememberInfiniteTransition(label = "update")
+    val pulse by transition.animateFloat(
+        initialValue = 0.75f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(1300, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+        label = "update-pulse",
+    )
+    val color = if (available) Color(0xFFE8C47A) else Color(0xFF8FE0A0)
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier
+            .fillMaxWidth()
+            .glassPanel(RoundedCornerShape(28.dp))
+            .padding(vertical = 26.dp, horizontal = 18.dp),
+    ) {
+        BarIconTile(
+            icon = if (available) "download" else "check",
+            tint = if (available) color.copy(alpha = pulse) else color,
+            size = 74.dp,
+            iconSize = 34.dp,
+        )
+        Spacer(Modifier.height(14.dp))
+        Text(
+            if (available) "Update available" else "Up to date",
+            color = OmarchyForeground,
+            fontSize = 19.sp,
+            fontWeight = FontWeight.Bold,
+        )
+        Text(
+            if (available) "Open a terminal on the computer and run omarchy-update."
+            else "The computer has no pending system updates.",
+            color = OmarchyMuted,
+            fontSize = 12.sp,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.padding(top = 4.dp),
+        )
+    }
+}
+
+// --- fallback for widgets without a dedicated page ---------------------------------
+
+@Composable
+private fun GenericDetail(data: JSONObject, accent: Color) {
+    Column(
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .glassPanel(RoundedCornerShape(24.dp))
+            .padding(14.dp),
+    ) {
+        for (key in data.keys()) {
+            val value = data.opt(key)
+            if (value is JSONObject || value is org.json.JSONArray) continue
+            InfoRow(key.replaceFirstChar { it.uppercase() }, value?.toString() ?: "—")
+        }
+    }
+}

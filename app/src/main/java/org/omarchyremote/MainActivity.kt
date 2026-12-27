@@ -113,6 +113,7 @@ private fun App(
     var showShortcuts by remember { mutableStateOf(false) }
     var showTerminal by remember { mutableStateOf(false) }
     var showPresent by remember { mutableStateOf(false) }
+    var showBar by remember { mutableStateOf(false) }
     // The live player video opened full screen (media page only).
     var showFullscreen by rememberSaveable { mutableStateOf(false) }
     // Game second screen: opens by itself when a game starts; a manual close
@@ -425,13 +426,13 @@ private fun App(
         gameDismissed = false
     }
     val gameVisible = state.gameActive && !gameDismissed &&
-        !showTerminal && !showShortcuts && !showMouse && !showFullscreen && !showPresent
+        !showTerminal && !showShortcuts && !showMouse && !showFullscreen && !showPresent && !showBar
 
     // While the media page (or its fullscreen player) is visible and something
     // is playing, the computer streams the player's window here. Leaving those
     // screens or backgrounding the app ends the stream.
     val hasPlayer = state.player != null
-    val mediaVisible = !showTerminal && !showShortcuts && !showMouse && !showPresent && !gameVisible
+    val mediaVisible = !showTerminal && !showShortcuts && !showMouse && !showPresent && !showBar && !gameVisible
     LifecycleResumeEffect(hasPlayer && mediaVisible) {
         if (hasPlayer && mediaVisible) viewModel.startLive() else viewModel.stopLive()
         onPauseOrDispose { viewModel.stopLive() }
@@ -458,6 +459,18 @@ private fun App(
             state = state,
             onPresent = { action, value -> viewModel.present(action, value) },
             onClose = { showPresent = false },
+        )
+        return
+    }
+
+    if (showBar) {
+        BackHandler { showBar = false }
+        BarScreen(
+            state = state,
+            loadList = { onLoaded -> viewModel.loadBar(onLoaded) },
+            loadDetail = { id, onLoaded -> viewModel.loadBarDetail(id, onLoaded) },
+            onAction = { id, payload, onDone -> viewModel.barAction(id, payload, onDone) },
+            onClose = { showBar = false },
         )
         return
     }
@@ -601,6 +614,7 @@ private fun App(
         filesAccess = filesAccess,
         onOpenFilesAccess = { PhoneFiles.openSettings(context) },
         onOpenPresent = { showPresent = true },
+        onOpenBar = { showBar = true },
         onDismissDesktopNotification = { id -> viewModel.dismissDesktopNotification(id) },
         onScreenshot = { viewModel.takeScreenshot() },
     )

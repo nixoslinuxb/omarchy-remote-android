@@ -57,6 +57,30 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlin.math.abs
 
+/** One equal-width cell of the action row; its glass button fills the cell
+ *  width up to [ACTION_MAX] so all cells share one size on any phone. */
+private val ACTION_MAX = 46.dp
+
+@Composable
+private fun androidx.compose.foundation.layout.RowScope.ActionCell(
+    icon: String,
+    label: String,
+    onClick: () -> Unit,
+    enabled: Boolean = true,
+) {
+    androidx.compose.foundation.layout.BoxWithConstraints(Modifier.weight(1f)) {
+        val side = minOf(maxWidth, ACTION_MAX)
+        GlassIconButton(
+            icon = icon,
+            contentDescription = label,
+            onClick = onClick,
+            enabled = enabled,
+            size = side,
+            iconSize = side * 0.42f,
+        )
+    }
+}
+
 @Composable
 fun RemoteScreen(
     pairing: Pairing,
@@ -674,73 +698,45 @@ fun RemoteScreen(
             Spacer(Modifier.height(10.dp))
 
             // --- Clipboard and files -------------------------------------------
+            // Seven controls share one row. On a narrow phone seven fixed 46 dp
+            // buttons plus gaps do not fit, so each cell is an equal share of
+            // the row (weight) and its button shrinks to that cell when needed:
+            // every box stays the same size on every screen width.
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.Center,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                GlassIconButton(
-                    icon = "mouse",
-                    contentDescription = "Mouse and trackpad",
-                    onClick = onOpenMouse,
-                    size = 46.dp,
-                    iconSize = 19.dp,
-                )
-                Spacer(Modifier.width(10.dp))
-                GlassIconButton(
+                ActionCell(icon = "mouse", label = "Mouse and trackpad", onClick = onOpenMouse)
+                ActionCell(
                     icon = "clipboard",
-                    contentDescription = "Send clipboard to computer or another phone",
+                    label = "Send clipboard to computer or another phone",
                     onClick = {
                         if (otherDevices.isEmpty()) onPaste("", false) else sendPicker = "clipboard"
                     },
-                    size = 46.dp,
-                    iconSize = 19.dp,
                 )
-                Spacer(Modifier.width(10.dp))
-                GlassIconButton(
+                ActionCell(
                     icon = "upload",
-                    contentDescription = "Send files or photos to computer or another phone",
+                    label = "Send files or photos to computer or another phone",
                     onClick = {
                         if (otherDevices.isEmpty()) onUpload("", false) else sendPicker = "files"
                     },
-                    size = 46.dp,
-                    iconSize = 19.dp,
                 )
-                Spacer(Modifier.width(10.dp))
-                GlassIconButton(
+                ActionCell(
                     icon = "folder",
-                    contentDescription = "Send folders to computer or another phone",
+                    label = "Send folders to computer or another phone",
                     onClick = {
                         if (otherDevices.isEmpty()) onFolders("", false) else sendPicker = "folders"
                     },
-                    size = 46.dp,
-                    iconSize = 19.dp,
                 )
-                Spacer(Modifier.width(10.dp))
-                GlassIconButton(
-                    icon = "present",
-                    contentDescription = "Lock computer and presentation mode",
-                    onClick = onOpenPresent,
-                    size = 46.dp,
-                    iconSize = 19.dp,
-                )
-                Spacer(Modifier.width(10.dp))
-                GlassIconButton(
+                ActionCell(icon = "present", label = "Lock computer and presentation mode", onClick = onOpenPresent)
+                ActionCell(
                     icon = "screenshot",
-                    contentDescription = if (state.screenshotBusy) "Taking screenshot…"
+                    label = if (state.screenshotBusy) "Taking screenshot…"
                         else "Take a screenshot of the computer",
                     onClick = onScreenshot,
                     enabled = !state.screenshotBusy,
-                    size = 46.dp,
-                    iconSize = 19.dp,
                 )
-                Spacer(Modifier.width(10.dp))
-                GlassIconButton(
-                    icon = "grid",
-                    contentDescription = "Bar widgets from the computer",
-                    onClick = onOpenBar,
-                    size = 46.dp,
-                    iconSize = 19.dp,
-                )
+                ActionCell(icon = "grid", label = "Bar widgets from the computer", onClick = onOpenBar)
             }
 
             // --- Share phone files with the computer ---------------------------

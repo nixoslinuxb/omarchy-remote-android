@@ -469,7 +469,8 @@ private fun App(
     }
 
     if (showBar) {
-        BackHandler { showBar = false }
+        // BarScreen owns the back navigation: a widget page closes to the bar
+        // list first and only the list closes the page itself.
         BarScreen(
             state = state,
             loadList = { onLoaded -> viewModel.loadBar(onLoaded) },

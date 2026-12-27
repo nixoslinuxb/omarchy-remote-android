@@ -1,5 +1,6 @@
 package org.omarchyremote
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
@@ -98,6 +99,15 @@ fun BarScreen(
     var items by remember { mutableStateOf<List<BarItem>>(emptyList()) }
     var loaded by remember { mutableStateOf(false) }
     var selected by remember { mutableStateOf<String?>(null) }
+
+    // The system back gesture / button walks up one level: a widget page goes
+    // back to the bar list, and only the list itself closes the Bar page. The
+    // activity-level handler in MainActivity also listens for back; the most
+    // recently composed enabled handler wins in Compose, and this one is
+    // composed inside the Bar screen, so it takes precedence while a page is
+    // open.
+    BackHandler(enabled = selected != null) { selected = null }
+    BackHandler(enabled = selected == null) { onClose() }
 
     // The list refreshes while it is visible so the summaries stay live; the
     // detail page polls its own widget, so the list loop pauses while open.

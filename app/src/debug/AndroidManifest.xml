@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Debug builds only: a host activity that renders one bar page with fixed
+         data for instrumented UI tests. Never shipped in a release build. -->
+    <application>
+        <activity
+            android:name=".UiTestActivity"
+            android:exported="false" />
+    </application>
+</manifest>

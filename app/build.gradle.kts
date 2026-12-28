@@ -72,6 +72,7 @@ android {
         targetSdk = 36
         versionCode = 40
         versionName = "1.1.36"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     signingConfigs {
@@ -142,6 +143,11 @@ dependencies {
     // switch the display panel off (scrcpy's --turn-screen-off). Apache-2.0.
     implementation("org.lsposed.hiddenapibypass:hiddenapibypass:6.1")
     testImplementation("junit:junit:4.13.2")
+    androidTestImplementation("junit:junit:4.13.2")
+    androidTestImplementation("androidx.test.ext:junit:1.2.1")
+    androidTestImplementation("androidx.test:runner:1.6.2")
+    androidTestImplementation("androidx.test:rules:1.6.1")
+    androidTestImplementation("androidx.test.uiautomator:uiautomator:2.3.0")
     implementation("com.google.zxing:core:3.5.3")
 
     val camerax = "1.5.1"

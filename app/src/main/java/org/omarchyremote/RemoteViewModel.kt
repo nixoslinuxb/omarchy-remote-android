@@ -1507,14 +1507,17 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    /** Runs a bar widget action; [onDone] receives the fresh detail if any. */
+    /** Runs a bar widget action; [onDone] receives the fresh detail if any.
+     *  A refusal (missing permission, unknown widget) is shown as a notice. */
     fun barAction(id: String, payload: JSONObject, onDone: (JSONObject?) -> Unit = {}) {
         val active = client ?: return
         viewModelScope.launch {
-            val reply = withContext(Dispatchers.IO) {
-                runCatching { active.barAction(id, payload) }.getOrNull()
+            val result = withContext(Dispatchers.IO) { runCatching { active.barAction(id, payload) } }
+            result.onFailure { error ->
+                val message = RequestFailure.friendlyMessage(error.message ?: "Could not do that")
+                showNotice(message, longer = message.contains("omarchy-remote perms"))
             }
-            onDone(reply)
+            onDone(result.getOrNull())
         }
     }
 

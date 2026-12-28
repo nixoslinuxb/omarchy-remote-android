@@ -1049,7 +1049,10 @@ class RemoteClient(private val pairing: Pairing) {
      *  widget's fresh detail, when the action answers with it. */
     fun barAction(id: String, payload: JSONObject): JSONObject? {
         val reply = postJson("/api/bar/$id/action", payload.toString())
-        return runCatching { JSONObject(reply) }.getOrNull()
+        val parsed = runCatching { JSONObject(reply) }.getOrNull() ?: return null
+        val error = parsed.optString("error", "")
+        if (error.isNotBlank()) throw IllegalStateException(error)
+        return parsed
     }
 
     fun pointerMove(x: Float, y: Float) {

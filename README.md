@@ -113,6 +113,20 @@ the computer shows the camera picture upright. The mirror window is sized from
 the active source, so switching Camera -> Screen keeps the phone's portrait
 shape instead of a large square window.
 
+## Mirror fast input, camera flip, adaptive quality (1.1.42)
+
+- **Fast input**: `MirrorFastInput` connects to the optional virtual HID helper
+  (`tools/uhid/UhidServer.java`, built to `tools/uhid/omarchy-uhid.dex`) on
+  127.0.0.1 with a one-time token and forwards relative mouse motion, buttons,
+  wheel and HID keys. Accessibility remains the fallback.
+- **Camera flip**: the camera mirror listens on the input stream and switches
+  between the back and front camera, rebuilding the encoder so the header
+  carries the new rotation/mirror flags.
+- **Adaptive quality** (`MirrorQualityLadder`, unit tested): three queue
+  overflows inside 10 s step fps/bitrate down by a third and restart the
+  encoder/upload; 30 s of calm steps back up to the requested ceiling.
+- **Codec choice**: `auto`/`hevc`/`h264`/`av1` requested by the computer.
+
 ## Mirror recovery (1.1.41)
 
 A bounded frame queue never blocks the encoder; when it waits for a keyframe and

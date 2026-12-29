@@ -66,6 +66,7 @@ data class RemoteUiState(
     val mirrorSource: String = "screen",
     val mirrorFps: Int = 0,
     val mirrorBitrate: Int = 0,
+    val mirrorCodec: String = "auto",
     /** This phone is capturing and streaming right now. */
     val mirrorActive: Boolean = false,
     /** Which source the phone is streaming right now: "screen" or "camera". */
@@ -154,6 +155,7 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
     private var artworkKey: String? = null
     private var lastClipboardId: Long = 0
     private var mirrorControlReported: Boolean? = null
+    private var mirrorFastReported: Boolean? = null
     private var mirrorStartAt = 0L
     private var mirrorNoticeAt = 0L
     private var consecutiveFailures = 0
@@ -190,6 +192,7 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
         lastRingId = ""
         lastBattery = null
         mirrorControlReported = null
+        mirrorFastReported = null
         mirrorStartAt = 0L
         mirrorNoticeAt = 0L
         pollTicks = 0
@@ -366,6 +369,7 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
                     mirrorSource = snapshot.mirrorSource,
                     mirrorFps = snapshot.mirrorFps,
                     mirrorBitrate = snapshot.mirrorBitrate,
+                    mirrorCodec = snapshot.mirrorCodec,
                     mirrorActive = MirrorService.streaming,
                     mirrorActiveSource = MirrorService.streamingSource,
                     mirrorControlOff = snapshot.mirrorRequested && !MirrorInput.available(),
@@ -382,6 +386,7 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
                 MirrorService.stop(getApplication())
             }
             loadArtwork(snapshot.player)
+            syncFastInput(snapshot)
             reportMirrorControl(active, snapshot)
             handleMirrorRequest(snapshot)
             syncClipboard(active)
@@ -458,15 +463,42 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
      * The computer only knows whether input can be injected if the phone says
      * so. One request when the answer changes is enough.
      */
+    /**
+     * Connects (or drops) the optional fast-input helper socket. The computer
+     * starts the helper over adb when the mirror window asks for fast input and
+     * hands us the port and a one-time token in the mirror state.
+     */
+    private fun syncFastInput(snapshot: RemoteSnapshot) {
+        // Socket I/O must never run on the main thread; a blocking connect here
+        // threw NetworkOnMainThreadException (message null) and fast input never
+        // connected.
+        val wantConnect = snapshot.mirrorRequested && snapshot.mirrorFastEnabled &&
+            snapshot.mirrorFastToken.isNotEmpty() && snapshot.mirrorFastPort > 0
+        val port = snapshot.mirrorFastPort
+        val token = snapshot.mirrorFastToken
+        viewModelScope.launch(Dispatchers.IO) {
+            if (wantConnect) {
+                MirrorFastInput.connect(port, token)
+            } else if (!snapshot.mirrorRequested || !snapshot.mirrorFastEnabled) {
+                MirrorFastInput.disconnect()
+            }
+        }
+    }
+
     private suspend fun reportMirrorControl(active: RemoteClient, snapshot: RemoteSnapshot) {
         val available = MirrorInput.available()
+        val fast = MirrorFastInput.connected
         // Re-report when our answer changed OR when the computer's view differs
         // from ours: a service restart or plugin update forgets every flag, and
         // the old "only when changed" check then left control dead until the
         // accessibility service was toggled.
-        if (available == mirrorControlReported && available == snapshot.mirrorControl) return
+        if (available == mirrorControlReported && available == snapshot.mirrorControl &&
+            fast == mirrorFastReported && fast == snapshot.mirrorFastReady) return
         mirrorControlReported = available
-        withContext(Dispatchers.IO) { runCatching { active.reportMirrorControl(available) } }
+        mirrorFastReported = fast
+        withContext(Dispatchers.IO) {
+            runCatching { active.reportMirrorControl(available, fast) }
+        }
     }
 
     /**
@@ -487,13 +519,14 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
         if (now - mirrorStartAt < 3_000) return
         val fps = snapshot.mirrorFps.takeIf { it > 0 } ?: MirrorService.DEFAULT_FPS
         val bitrate = snapshot.mirrorBitrate.takeIf { it > 0 } ?: MirrorService.DEFAULT_BITRATE
+        val codec = snapshot.mirrorCodec
         if (source == "camera") {
             val granted = androidx.core.content.ContextCompat.checkSelfPermission(
                 app, android.Manifest.permission.CAMERA
             ) == android.content.pm.PackageManager.PERMISSION_GRANTED
             if (granted) {
                 mirrorStartAt = now
-                runCatching { MirrorService.startCamera(app, fps, bitrate) }
+                runCatching { MirrorService.startCamera(app, fps, bitrate, codec) }
             } else {
                 promptMirror("Allow camera mirroring",
                     "Tap to let the computer show this phone's camera")
@@ -504,7 +537,7 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
         // dialog; without one the activity must ask (it shows the system prompt).
         if (MirrorService.hasProjection) {
             mirrorStartAt = now
-            runCatching { MirrorService.start(app, 0, android.content.Intent(), fps, bitrate) }
+            runCatching { MirrorService.start(app, 0, android.content.Intent(), fps, bitrate, codec) }
         } else {
             promptMirror("Allow screen mirroring",
                 "Tap to let the computer show this phone's screen")

@@ -55,6 +55,7 @@ class MirrorService : Service() {
         const val EXTRA_SOURCE = "source"
         const val EXTRA_FPS = "fps"
         const val EXTRA_BITRATE = "bitrate"
+        const val EXTRA_CODEC = "codec"
         // Defaults when the computer does not ask for anything specific.
         // 60 fps matches what the panel can actually show; the bitrate is high
         // enough that H.265 at 60 fps does not turn into mush on motion.
@@ -88,6 +89,7 @@ class MirrorService : Service() {
             data: Intent,
             fps: Int = DEFAULT_FPS,
             bitrate: Int = DEFAULT_BITRATE,
+            codec: String = "auto",
         ) {
             val intent = Intent(context, MirrorService::class.java).apply {
                 action = ACTION_START
@@ -96,6 +98,7 @@ class MirrorService : Service() {
                 putExtra(EXTRA_SOURCE, "screen")
                 putExtra(EXTRA_FPS, fps)
                 putExtra(EXTRA_BITRATE, bitrate)
+                putExtra(EXTRA_CODEC, codec)
             }
             runCatching { context.startForegroundService(intent) }
         }
@@ -105,12 +108,14 @@ class MirrorService : Service() {
             context: Context,
             fps: Int = DEFAULT_FPS,
             bitrate: Int = DEFAULT_BITRATE,
+            codec: String = "auto",
         ) {
             val intent = Intent(context, MirrorService::class.java).apply {
                 action = ACTION_START
                 putExtra(EXTRA_SOURCE, "camera")
                 putExtra(EXTRA_FPS, fps)
                 putExtra(EXTRA_BITRATE, bitrate)
+                putExtra(EXTRA_CODEC, codec)
             }
             context.startForegroundService(intent)
         }
@@ -149,6 +154,7 @@ class MirrorService : Service() {
                     .coerceIn(15, 120)
                 val bitrate = intent.getIntExtra(EXTRA_BITRATE, DEFAULT_BITRATE)
                     .coerceIn(2_000_000, 60_000_000)
+                val codec = intent.getStringExtra(EXTRA_CODEC) ?: "auto"
                 val code = intent.getIntExtra(EXTRA_RESULT_CODE, 0)
                 @Suppress("DEPRECATION")
                 val data: Intent? = intent.getParcelableExtra(EXTRA_RESULT_DATA)
@@ -175,7 +181,7 @@ class MirrorService : Service() {
                     // black picture (the system still calls it current), so the
                     // way back asks for consent again instead of showing black.
                     stopEngine(notifyComputer = false)
-                    val active = MirrorCamera(this, RemoteClient(pairing), fps, bitrate) { reason ->
+                    val active = MirrorCamera(this, RemoteClient(pairing), fps, bitrate, codec) { reason ->
                         // A camera that dies after a successful start must not
                         // look like "the app crashed": log it, keep the service
                         // alive so the user can switch back to the screen.
@@ -221,7 +227,7 @@ class MirrorService : Service() {
                 projection = obtained
                 hasProjection = true
                 stopEngine(notifyComputer = false, keepProjection = true)
-                val created = MirrorEngine(this, obtained, pairing, fps, bitrate) { reason ->
+                val created = MirrorEngine(this, obtained, pairing, fps, bitrate, codec) { reason ->
                     lastError = reason
                     stopSelf()
                 }
@@ -409,8 +415,9 @@ private class MirrorEngine(
     private val context: Context,
     private val projection: MediaProjection,
     private val pairing: Pairing,
-    private val fps: Int = MirrorService.DEFAULT_FPS,
-    private val bitrate: Int = MirrorService.DEFAULT_BITRATE,
+    requestedFps: Int = MirrorService.DEFAULT_FPS,
+    requestedBitrate: Int = MirrorService.DEFAULT_BITRATE,
+    private val codecChoice: String = "auto",
     private val onFatal: (String) -> Unit,
 ) {
     private companion object {
@@ -419,12 +426,20 @@ private class MirrorEngine(
         // HEVC encoder, and at the same quality it needs roughly half the
         // bitrate of H.264. The codec actually used is written into the stream
         // header so the viewer picks the matching decoder.
-        val PREFERRED = listOf(MediaFormat.MIMETYPE_VIDEO_HEVC, MediaFormat.MIMETYPE_VIDEO_AVC)
-        const val BIT_RATE = 8_000_000
-        const val FRAME_RATE = 30
+        val HEVC = MediaFormat.MIMETYPE_VIDEO_HEVC
+        val AVC = MediaFormat.MIMETYPE_VIDEO_AVC
+        val AV1 = MediaFormat.MIMETYPE_VIDEO_AV1
         const val I_FRAME_SECONDS = 1
         const val CAPTURE_LONG_EDGE = 1600
     }
+
+    // Adaptive ladder: the requested fps/bitrate is the ceiling; when the
+    // link cannot keep up the phone steps down instead of building delay.
+    private val ladder = MirrorQualityLadder(requestedFps, requestedBitrate)
+    private val fps: Int
+        get() = ladder.fps
+    private val bitrate: Int
+        get() = ladder.bitrate
 
     private val client = RemoteClient(pairing)
     // Latency-first queue: the encoder never blocks on a slow link; overflow
@@ -580,9 +595,16 @@ private class MirrorEngine(
      * the phone is also busy. Ask the codec list for one that is hardware
      * accelerated, then create that exact codec by name.
      */
+    private fun preferredMimes(): List<String> = when (codecChoice.lowercase()) {
+        "h264" -> listOf(AVC)
+        "hevc" -> listOf(HEVC)
+        "av1" -> listOf(AV1, HEVC, AVC)
+        else -> listOf(HEVC, AV1, AVC)
+    }
+
     private fun pickEncoder(): Pair<MediaCodec, String> {
         val list = MediaCodecList(MediaCodecList.REGULAR_CODECS)
-        for (candidate in PREFERRED) {
+        for (candidate in preferredMimes()) {
             val encoders = list.codecInfos.filter { info ->
                 info.isEncoder && info.isHardwareAccelerated &&
                     info.supportedTypes.any { it.equals(candidate, ignoreCase = true) }
@@ -607,7 +629,7 @@ private class MirrorEngine(
         }
         // No hardware encoder for either format: fall back to whatever the
         // platform offers rather than leaving the mirror without video.
-        for (candidate in PREFERRED) {
+        for (candidate in preferredMimes()) {
             val created = runCatching {
                 MediaCodec.createEncoderByType(candidate)
             }
@@ -786,6 +808,9 @@ private class MirrorEngine(
                         keyframeWaits = 0
                     } else if (outcome == MirrorFrameQueue.Outcome.REQUEST_KEYFRAME ||
                         queue.awaitingKeyframe) {
+                        if (outcome == MirrorFrameQueue.Outcome.REQUEST_KEYFRAME) {
+                            onCongestion()
+                        }
                         val now = System.nanoTime() / 1_000_000
                         if (now - lastKeyRequestAt >= 500) {
                             lastKeyRequestAt = now
@@ -816,8 +841,54 @@ private class MirrorEngine(
         }
     }
 
+    /**
+     * The link could not keep up (the queue overflowed and dropped frames).
+     * Step the quality down instead of letting TCP back-pressure build delay:
+     * lower fps and bitrate, rebuild the encoder and restart the upload so the
+     * new stream header carries the new frame rate. A long calm period steps
+     * back up toward the requested ceiling.
+     */
+    private fun onCongestion() {
+        val now = System.nanoTime() / 1_000_000
+        synchronized(ladder) {
+            val oldFps = fps
+            val oldBitrate = bitrate
+            if (ladder.onOverflow(now)) {
+                Log.i(TAG, "link slow: quality ${oldFps}fps/${oldBitrate / 1_000_000}Mbps -> " +
+                    "${fps}fps/${bitrate / 1_000_000}Mbps")
+                restartForQualityLocked()
+            }
+        }
+    }
+
+    /** Steps quality back up when the link has been calm for a while. */
+    private fun maybeRecoverQuality() {
+        val now = System.nanoTime() / 1_000_000
+        synchronized(ladder) {
+            if (ladder.onCalm(now)) {
+                Log.i(TAG, "link calm: quality back to ${fps}fps/${bitrate / 1_000_000}Mbps")
+                restartForQualityLocked()
+            }
+        }
+    }
+
+    /** Rebuilds the encoder with the current fps/bitrate and restarts the upload. */
+    private fun restartForQualityLocked() {
+        Thread {
+            synchronized(this@MirrorEngine) {
+                if (stopped) return@synchronized
+                queue.reset()
+                stopEncoder()
+                runCatching { startEncoder(size) }
+                    .onFailure { Log.w(TAG, "quality restart failed", it) }
+                runCatching { uploadCall?.cancel() }
+            }
+        }.start()
+    }
+
     private fun uploadLoop() {
         while (!stopped) {
+            maybeRecoverQuality()
             val result = runCatching {
                 client.streamMirror(
                     register = { uploadCall = it },
@@ -840,7 +911,11 @@ private class MirrorEngine(
         // One JSON line up front: the viewer needs the frame size before the
         // first NAL, and a rotation starts a brand-new stream with a new size.
         val current = size
-        val kind = if (mime.equals(MediaFormat.MIMETYPE_VIDEO_HEVC, true)) "hevc" else "h264"
+        val kind = when {
+            mime.equals(MediaFormat.MIMETYPE_VIDEO_HEVC, true) -> "hevc"
+            mime.equals(MediaFormat.MIMETYPE_VIDEO_AV1, true) -> "av1"
+            else -> "h264"
+        }
         sink.writeUtf8(
             "{\"w\":${current.x},\"h\":${current.y},\"fps\":$fps,\"codec\":\"$kind\"}\n"
         )
@@ -901,6 +976,9 @@ private class MirrorEngine(
                 requestKeyframe()
                 continue
             }
+            // Optional fast input (virtual HID mouse/keyboard): handled before
+            // the accessibility path; returns false for legacy events.
+            if (MirrorFastInput.handleEvent(event)) continue
             val injector = MirrorInput.instance
             if (injector == null) {
                 // Say it once per stream instead of dropping input silently.

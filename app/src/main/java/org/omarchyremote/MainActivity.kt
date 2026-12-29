@@ -272,7 +272,11 @@ private fun App(
     // The launcher callbacks are created once, so they must read the current
     // request through a holder rather than a value captured at composition.
     val quality by rememberUpdatedState(
-        state.mirrorFps.takeIf { it > 0 } to state.mirrorBitrate.takeIf { it > 0 }
+        Triple(
+            state.mirrorFps.takeIf { it > 0 },
+            state.mirrorBitrate.takeIf { it > 0 },
+            state.mirrorCodec,
+        )
     )
     val projectionConsent = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -280,13 +284,14 @@ private fun App(
         consentPending = false
         val data = result.data
         if (result.resultCode == android.app.Activity.RESULT_OK && data != null) {
-            val (fps, bitrate) = quality
+            val (fps, bitrate, codec) = quality
             MirrorService.start(
                 context,
                 result.resultCode,
                 data,
                 fps = fps ?: MirrorService.DEFAULT_FPS,
                 bitrate = bitrate ?: MirrorService.DEFAULT_BITRATE,
+                codec = codec,
             )
         } else {
             // Declining is a real answer: tell the computer to drop the window
@@ -302,11 +307,12 @@ private fun App(
     ) { granted ->
         cameraPending = false
         if (granted) {
-            val (fps, bitrate) = quality
+            val (fps, bitrate, codec) = quality
             MirrorService.startCamera(
                 context,
                 fps = fps ?: MirrorService.DEFAULT_FPS,
                 bitrate = bitrate ?: MirrorService.DEFAULT_BITRATE,
+                codec = codec,
             )
         } else {
             viewModel.declineMirror()
@@ -333,11 +339,12 @@ private fun App(
                 context, Manifest.permission.CAMERA
             ) == PackageManager.PERMISSION_GRANTED
             if (granted) {
-                val (fps, bitrate) = quality
+                val (fps, bitrate, codec) = quality
                 MirrorService.startCamera(
                     context,
                     fps = fps ?: MirrorService.DEFAULT_FPS,
                     bitrate = bitrate ?: MirrorService.DEFAULT_BITRATE,
+                    codec = codec,
                 )
             } else {
                 cameraPending = true

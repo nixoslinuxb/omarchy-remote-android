@@ -225,6 +225,13 @@ data class RemoteSnapshot(
     val mirrorSource: String = "screen",
     val mirrorFps: Int = 0,
     val mirrorBitrate: Int = 0,
+    /** Requested video codec: "auto", "hevc", "h264" or "av1". */
+    val mirrorCodec: String = "auto",
+    /** Fast input (UHID helper): enabled by the computer, port and one-time token. */
+    val mirrorFastEnabled: Boolean = false,
+    val mirrorFastPort: Int = 0,
+    val mirrorFastToken: String = "",
+    val mirrorFastReady: Boolean = false,
     /** What the computer believes about this phone's accessibility service. */
     val mirrorControl: Boolean = false,
     /** Paired devices the computer knows about, this phone included. */
@@ -428,6 +435,11 @@ class RemoteClient(private val pairing: Pairing) {
             mirrorSource = root.optJSONObject("mirror")?.optString("source", "screen") ?: "screen",
             mirrorFps = root.optJSONObject("mirror")?.optInt("fps", 0) ?: 0,
             mirrorBitrate = root.optJSONObject("mirror")?.optInt("bitrate", 0) ?: 0,
+            mirrorCodec = root.optJSONObject("mirror")?.optString("codec", "auto") ?: "auto",
+            mirrorFastEnabled = root.optJSONObject("mirror")?.optJSONObject("fastInput")?.optBoolean("enabled", false) ?: false,
+            mirrorFastPort = root.optJSONObject("mirror")?.optJSONObject("fastInput")?.optInt("port", 0) ?: 0,
+            mirrorFastToken = root.optJSONObject("mirror")?.optJSONObject("fastInput")?.optString("token", "") ?: "",
+            mirrorFastReady = root.optJSONObject("mirror")?.optJSONObject("fastInput")?.optBoolean("ready", false) ?: false,
             mirrorControl = root.optBoolean("mirrorControl", false),
             devices = devices,
             deviceId = root.optString("deviceId", ""),
@@ -902,10 +914,11 @@ class RemoteClient(private val pairing: Pairing) {
     }
 
     /** Tells the computer whether this phone can inject input for the mirror. */
-    fun reportMirrorControl(available: Boolean) {
+    fun reportMirrorControl(available: Boolean, fastInput: Boolean = false) {
         runCatching {
             post("/api/mirror", JSONObject().put("action", "control")
-                .put("available", available).toString())
+                .put("available", available)
+                .put("fastInput", fastInput).toString())
         }
     }
 

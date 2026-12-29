@@ -45,6 +45,7 @@ class MirrorCamera(
     private val client: RemoteClient,
     private val fps: Int = 30,
     private val bitrate: Int = 8_000_000,
+    private val codecChoice: String = "auto",
     private val onFatal: (String) -> Unit,
 ) {
     companion object {
@@ -69,7 +70,6 @@ class MirrorCamera(
     var lastError: String = ""
         private set
 
-    private var front = false
     private var sensorOrientation = 90
     private var sensorFront = false
     private var device: CameraDevice? = null
@@ -82,10 +82,17 @@ class MirrorCamera(
     private var yuvFlexible = false
     private var size: Size = Size(720, 1280)
     private var mime: String = MediaFormat.MIMETYPE_VIDEO_HEVC
-    private var uploadCall: okhttp3.Call? = null
+    private var uploadCall = null as okhttp3.Call?
+
+    @Volatile
+    private var front = false
+
+    @Volatile
+    private var inputCall: okhttp3.Call? = null
 
     private val codecThread = mirrorThread("mirror-camera-codec") { drainLoop() }
     private val uploadThread = mirrorThread("mirror-camera-upload") { uploadLoop() }
+    private val inputThread = mirrorThread("mirror-camera-input") { inputLoop() }
 
     fun start(): Boolean {
         if (running) return true
@@ -95,21 +102,69 @@ class MirrorCamera(
             running = true
             codecThread.start()
             uploadThread.start()
+            inputThread.start()
         }
         return opened
     }
 
-    /** Switches between the back and front camera without ending the session. */
+    /**
+     * Switches between the back and front camera without ending the session.
+     * The encoder is rebuilt too and the upload restarted so the new header
+     * carries the new rotation/mirror flags.
+     */
+    @Synchronized
     fun flip(): Boolean {
         if (!running) return start()
-        front = !front
+        val target = !front
         closeCamera()
-        val opened = openCamera(front)
+        releaseCodec()
+        queue.clear()
+        val opened = openCamera(target)
         if (!opened) {
-            front = !front
-            return openCamera(front)
+            releaseCodec()
+            queue.clear()
+            val restored = openCamera(front)
+            if (!restored) return false
+        } else {
+            front = target
         }
+        runCatching { uploadCall?.cancel() }
         return true
+    }
+
+    private fun releaseCodec() {
+        codec?.let {
+            runCatching { it.stop() }
+            runCatching { it.release() }
+        }
+        codec = null
+    }
+
+    private fun inputLoop() {
+        while (!stopped) {
+            val result = runCatching {
+                client.readMirrorInput(register = { inputCall = it }) { source -> consumeInput(source) }
+            }
+            result.onFailure { Log.w(TAG, "camera input stream ended: ${it.message}") }
+            if (result.isFailure && !stopped) Thread.sleep(1_000)
+        }
+    }
+
+    private fun consumeInput(source: okio.BufferedSource) {
+        while (!stopped) {
+            val line = source.readUtf8Line() ?: break
+            if (line.isBlank()) continue
+            val event = runCatching { org.json.JSONObject(line) }.getOrNull() ?: continue
+            when (event.optString("t")) {
+                "flip" -> flip()
+                "screen" -> ScreenPower.set(event.optBoolean("on", true))
+                "key" -> MirrorInput.instance?.key(
+                    event.optString("v"),
+                    event.optBoolean("shift", false),
+                )
+                else -> MirrorFastInput.handleEvent(event)
+            }
+        }
     }
 
     // -- camera -------------------------------------------------------------
@@ -262,8 +317,16 @@ class MirrorCamera(
 
     // -- encoder ------------------------------------------------------------
 
+    private fun preferredMimes(): List<String> = when (codecChoice.lowercase()) {
+        "h264" -> listOf(MediaFormat.MIMETYPE_VIDEO_AVC)
+        "hevc" -> listOf(MediaFormat.MIMETYPE_VIDEO_HEVC)
+        "av1" -> listOf(MediaFormat.MIMETYPE_VIDEO_AV1, MediaFormat.MIMETYPE_VIDEO_HEVC,
+            MediaFormat.MIMETYPE_VIDEO_AVC)
+        else -> listOf(MediaFormat.MIMETYPE_VIDEO_HEVC, MediaFormat.MIMETYPE_VIDEO_AVC)
+    }
+
     private fun createEncoder(target: Size, useSurface: Boolean): Pair<MediaCodec, String> {
-        val preferred = listOf(MediaFormat.MIMETYPE_VIDEO_HEVC, MediaFormat.MIMETYPE_VIDEO_AVC)
+        val preferred = preferredMimes()
         val list = MediaCodecList(MediaCodecList.REGULAR_CODECS)
         val problems = StringBuilder()
         // YUV mode: a codec that declares a concrete planar/semi-planar format
@@ -577,7 +640,11 @@ class MirrorCamera(
     }
 
     private fun pump(sink: BufferedSink) {
-        val kind = if (mime.equals(MediaFormat.MIMETYPE_VIDEO_HEVC, true)) "hevc" else "h264"
+        val kind = when {
+            mime.equals(MediaFormat.MIMETYPE_VIDEO_HEVC, true) -> "hevc"
+            mime.equals(MediaFormat.MIMETYPE_VIDEO_AV1, true) -> "av1"
+            else -> "h264"
+        }
         val rotation = ((sensorOrientation % 360) + 360) % 360
         sink.writeUtf8(
             "{\"w\":${size.width},\"h\":${size.height},\"fps\":$fps," +
@@ -604,14 +671,12 @@ class MirrorCamera(
         running = false
         closeCamera()
         uploadCall?.cancel()
-        runCatching {
-            codec?.stop()
-            codec?.release()
-        }
-        codec = null
+        inputCall?.cancel()
+        releaseCodec()
         queue.clear()
         codecThread.interrupt()
         uploadThread.interrupt()
+        inputThread.interrupt()
         runCatching { thread.quitSafely() }
     }
 }

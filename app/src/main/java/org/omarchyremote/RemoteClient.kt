@@ -225,6 +225,8 @@ data class RemoteSnapshot(
     val mirrorSource: String = "screen",
     val mirrorFps: Int = 0,
     val mirrorBitrate: Int = 0,
+    /** What the computer believes about this phone's accessibility service. */
+    val mirrorControl: Boolean = false,
     /** Paired devices the computer knows about, this phone included. */
     val devices: List<DeviceChoice> = emptyList(),
     /** This phone's own id on the computer. */
@@ -426,6 +428,7 @@ class RemoteClient(private val pairing: Pairing) {
             mirrorSource = root.optJSONObject("mirror")?.optString("source", "screen") ?: "screen",
             mirrorFps = root.optJSONObject("mirror")?.optInt("fps", 0) ?: 0,
             mirrorBitrate = root.optJSONObject("mirror")?.optInt("bitrate", 0) ?: 0,
+            mirrorControl = root.optBoolean("mirrorControl", false),
             devices = devices,
             deviceId = root.optString("deviceId", ""),
             ringId = root.optJSONObject("ring")?.optString("id", "").orEmpty(),

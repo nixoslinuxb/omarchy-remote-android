@@ -95,6 +95,17 @@ Pages poll only their own data while open; the list refreshes while visible.
 The data comes from the computer's plugin (`GET /api/bar`, `GET /api/bar/<id>`,
 `POST /api/bar/<id>/action`), so the plugin must be 1.4.38 or newer.
 
+## Mirror fixes (1.1.39)
+
+- The phone re-reports its accessibility/control state whenever the computer's
+  view differs, so control survives service restarts.
+- Mirror source changes are driven from the polling loop, so switching between
+  screen and camera works while the app is in the background.
+- Camera mirror uses the encoder's input surface (created before `start()`);
+  the YUV fallback picks a concrete colour format and feeds the matching layout.
+- Screen capture is capped at 1600 px on the long edge so the encoder keeps the
+  requested frame rate.
+
 ## Mirror latency
 
 The phone-side mirror uses a bounded `MirrorFrameQueue` that never blocks the

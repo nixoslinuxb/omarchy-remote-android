@@ -76,6 +76,8 @@ class MirrorCamera(
     private var codecSurface: Surface? = null
     private var reader: ImageReader? = null
     private var yuvMode = false
+    private var yuvPlanar = false
+    private var yuvFlexible = false
     private var size: Size = Size(720, 1280)
     private var mime: String = MediaFormat.MIMETYPE_VIDEO_HEVC
     private var uploadCall: okhttp3.Call? = null
@@ -184,12 +186,11 @@ class MirrorCamera(
 
         val target: Surface
         if (useSurface) {
-            val input = runCatching { chosen.first.createInputSurface() }
-                .getOrElse {
-                    runCatching { chosen.first.release() }
-                    return false
-                }
-            codecSurface = input
+            val input = codecSurface ?: run {
+                runCatching { chosen.first.stop(); chosen.first.release() }
+                codec = null
+                return false
+            }
             target = input
         } else {
             val created = runCatching {
@@ -258,21 +259,33 @@ class MirrorCamera(
         val preferred = listOf(MediaFormat.MIMETYPE_VIDEO_HEVC, MediaFormat.MIMETYPE_VIDEO_AVC)
         val list = MediaCodecList(MediaCodecList.REGULAR_CODECS)
         val problems = StringBuilder()
-        val colorFormat = if (useSurface) {
-            MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface
+        // YUV mode: a codec that declares a concrete planar/semi-planar format
+        // gets exactly that layout. COLOR_FormatYUV420Flexible alone does not
+        // say which one the encoder expects; feeding NV12 to a planar codec (or
+        // the other way round) produces a striped, colour-shifted picture.
+        val candidatesColor = if (useSurface) {
+            listOf(MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
         } else {
-            MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible
+            listOf(
+                MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420SemiPlanar,
+                MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Planar,
+                MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible,
+            )
         }
 
         for (candidate in preferred) {
             val usable = list.codecInfos.filter { info ->
                 info.isEncoder && info.supportedTypes.any { it.equals(candidate, true) } &&
-                    info.getCapabilitiesForType(candidate).colorFormats.contains(colorFormat)
+                    info.getCapabilitiesForType(candidate).colorFormats.any { it in candidatesColor }
             }.sortedByDescending { it.isHardwareAccelerated }
 
             for (choice in usable) {
                 val codec = runCatching { MediaCodec.createByCodecName(choice.name) }
                     .getOrNull() ?: continue
+                val formats = choice.getCapabilitiesForType(candidate).colorFormats
+                val colorFormat = candidatesColor.first { it in formats }
+                Log.i(TAG, "camera encoder ${choice.name} formats=${formats.joinToString(",")} " +
+                    "using=$colorFormat")
                 val format = MediaFormat.createVideoFormat(candidate, target.width, target.height).apply {
                     setInteger(MediaFormat.KEY_COLOR_FORMAT, colorFormat)
                     setInteger(MediaFormat.KEY_BIT_RATE, bitrate)
@@ -296,6 +309,11 @@ class MirrorCamera(
                 }
                 val started = runCatching {
                     codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+                    // createInputSurface() is only valid between configure() and
+                    // start(); calling it after start() threw, which is why the
+                    // surface path was refused and every camera mirror fell
+                    // back to the slow YUV copy (with mis-laid-out chroma).
+                    if (useSurface) codecSurface = codec.createInputSurface()
                     codec.start()
                 }
                 if (started.isFailure) {
@@ -305,11 +323,18 @@ class MirrorCamera(
                         else -> error?.javaClass?.simpleName ?: "unknown"
                     }
                     problems.append("$candidate@${target.width}x${target.height}[${choice.name}]: $detail; ")
+                    runCatching { codecSurface?.release() }
+                    codecSurface = null
                     runCatching { codec.release() }
                     continue
                 }
+                yuvPlanar = !useSurface &&
+                    colorFormat == MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Planar
+                yuvFlexible = !useSurface &&
+                    colorFormat == MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible
                 Log.i(TAG, "camera encoder ${choice.name} $candidate ${target.width}x$" +
-                    "${target.height} ${if (useSurface) "surface" else "yuv"}")
+                    "${target.height} ${if (useSurface) "surface" else "yuv"} " +
+                    "format=$colorFormat planar=$yuvPlanar")
                 return codec to candidate
             }
         }
@@ -341,19 +366,83 @@ class MirrorCamera(
             // returns an image whose plane buffers this codec leaves at zero
             // length, which silently queued empty frames; the byte-buffer path
             // is the one every COLOR_FormatYUV420Flexible encoder accepts.
+            if (yuvFlexible) {
+                // The flexible format's real layout is only visible through the
+                // input image: fill its planes with their own strides, and fall
+                // back to packed NV12 when the codec does not expose it.
+                val target = runCatching { codec.getInputImage(index) }.getOrNull()
+                if (target != null && target.planes[0].buffer.capacity() > 0) {
+                    copyToInputImage(image, target)
+                    codec.queueInputBuffer(index, 0, target.planes[0].buffer.capacity(), image.timestamp, 0)
+                    yuvFrames++
+                    if (yuvFrames == 1L) Log.i(TAG, "first yuv frame queued via getInputImage")
+                    return
+                }
+            }
             val buffer = codec.getInputBuffer(index) ?: return
             buffer.clear()
-            val nv12 = toNv12(image)
-            val bytes = minOf(nv12.size, buffer.capacity())
-            buffer.put(nv12, 0, bytes)
-            codec.queueInputBuffer(index, 0, bytes, image.timestamp, 0)
+            val bytes = if (yuvPlanar) toI420(image) else toNv12(image)
+            val length = minOf(bytes.size, buffer.capacity())
+            buffer.put(bytes, 0, length)
+            codec.queueInputBuffer(index, 0, length, image.timestamp, 0)
             yuvFrames++
-            if (yuvFrames == 1L) Log.i(TAG, "first yuv frame queued nv12 ($bytes bytes)")
+            if (yuvFrames == 1L) Log.i(TAG, "first yuv frame queued ${if (yuvPlanar) "i420" else "nv12"} ($length bytes)")
             if (yuvFrames % 120L == 0L) Log.i(TAG, "yuv frames=$yuvFrames dropped=$yuvDropped")
         } catch (error: Throwable) {
             runCatching { codec.queueInputBuffer(index, 0, 0, 0, 0) }
             Log.w(TAG, "yuv feed failed", error)
         }
+    }
+
+    /** Copies YUV_420_888 into the codec's own input image, plane by plane. */
+    private fun copyToInputImage(src: Image, dst: Image) {
+        val width = src.width
+        val height = src.height
+        for (plane in 0 until 3) {
+            val from = src.planes[plane]
+            val to = dst.planes[plane]
+            val w = if (plane == 0) width else width / 2
+            val h = if (plane == 0) height else height / 2
+            for (row in 0 until h) {
+                for (col in 0 until w) {
+                    val source = row * from.rowStride + col * from.pixelStride
+                    val target = row * to.rowStride + col * to.pixelStride
+                    if (source < from.buffer.limit() && target < to.buffer.limit()) {
+                        to.buffer.put(target, from.buffer.get(source))
+                    }
+                }
+            }
+        }
+    }
+
+    /** YUV_420_888 -> planar I420 (Y, then U, then V), honouring strides. */
+    private fun toI420(image: Image): ByteArray {
+        val width = image.width
+        val height = image.height
+        val y = image.planes[0]
+        val u = image.planes[1]
+        val v = image.planes[2]
+        val out = ByteArray(width * height * 3 / 2)
+        var offset = 0
+        val row = ByteArray(y.rowStride)
+        for (r in 0 until height) {
+            y.buffer.position(r * y.rowStride)
+            val read = minOf(y.rowStride, y.buffer.remaining())
+            y.buffer.get(row, 0, read)
+            System.arraycopy(row, 0, out, offset, width)
+            offset += width
+        }
+        val chromaHeight = height / 2
+        val chromaWidth = width / 2
+        for (plane in listOf(u, v)) {
+            for (r in 0 until chromaHeight) {
+                for (c in 0 until chromaWidth) {
+                    val index = r * plane.rowStride + c * plane.pixelStride
+                    out[offset++] = if (index < plane.buffer.limit()) plane.buffer.get(index) else 0
+                }
+            }
+        }
+        return out
     }
 
     /** YUV_420_888 -> packed NV12, honouring row and pixel strides. */

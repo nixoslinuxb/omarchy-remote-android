@@ -154,6 +154,8 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
     private var artworkKey: String? = null
     private var lastClipboardId: Long = 0
     private var mirrorControlReported: Boolean? = null
+    private var mirrorStartAt = 0L
+    private var mirrorNoticeAt = 0L
     private var consecutiveFailures = 0
     private var refusedFailures = 0
     private val commandsInFlight = AtomicInteger(0)
@@ -187,6 +189,9 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
         refusedFailures = 0
         lastRingId = ""
         lastBattery = null
+        mirrorControlReported = null
+        mirrorStartAt = 0L
+        mirrorNoticeAt = 0L
         pollTicks = 0
         liveWanted = false
         liveStarting = false
@@ -377,7 +382,8 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
                 MirrorService.stop(getApplication())
             }
             loadArtwork(snapshot.player)
-            reportMirrorControl(active)
+            reportMirrorControl(active, snapshot)
+            handleMirrorRequest(snapshot)
             syncClipboard(active)
             syncPendingClipboards(active)
             syncOutbox(active)
@@ -452,12 +458,90 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
      * The computer only knows whether input can be injected if the phone says
      * so. One request when the answer changes is enough.
      */
-    private suspend fun reportMirrorControl(active: RemoteClient) {
+    private suspend fun reportMirrorControl(active: RemoteClient, snapshot: RemoteSnapshot) {
         val available = MirrorInput.available()
-        if (available == mirrorControlReported) return
+        // Re-report when our answer changed OR when the computer's view differs
+        // from ours: a service restart or plugin update forgets every flag, and
+        // the old "only when changed" check then left control dead until the
+        // accessibility service was toggled.
+        if (available == mirrorControlReported && available == snapshot.mirrorControl) return
         mirrorControlReported = available
         withContext(Dispatchers.IO) { runCatching { active.reportMirrorControl(available) } }
     }
+
+    /**
+     * Starts (or switches) the mirror capture from the polling loop rather than
+     * a composable: the app is usually in the background while the phone screen
+     * is mirrored, and a stopped activity does not recompose — so the camera
+     * switch and a new mirror request never reached the service before.
+     */
+    private fun handleMirrorRequest(snapshot: RemoteSnapshot) {
+        if (!snapshot.mirrorRequested) {
+            mirrorStartAt = 0L
+            return
+        }
+        val source = snapshot.mirrorSource
+        if (MirrorService.streaming && MirrorService.streamingSource == source) return
+        val app = getApplication<Application>()
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (now - mirrorStartAt < 3_000) return
+        val fps = snapshot.mirrorFps.takeIf { it > 0 } ?: MirrorService.DEFAULT_FPS
+        val bitrate = snapshot.mirrorBitrate.takeIf { it > 0 } ?: MirrorService.DEFAULT_BITRATE
+        if (source == "camera") {
+            val granted = androidx.core.content.ContextCompat.checkSelfPermission(
+                app, android.Manifest.permission.CAMERA
+            ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+            if (granted) {
+                mirrorStartAt = now
+                runCatching { MirrorService.startCamera(app, fps, bitrate) }
+            } else {
+                promptMirror("Allow camera mirroring",
+                    "Tap to let the computer show this phone's camera")
+            }
+            return
+        }
+        // Screen: a live capture consent from earlier can be reused without any
+        // dialog; without one the activity must ask (it shows the system prompt).
+        if (MirrorService.hasProjection) {
+            mirrorStartAt = now
+            runCatching { MirrorService.start(app, 0, android.content.Intent(), fps, bitrate) }
+        } else {
+            promptMirror("Allow screen mirroring",
+                "Tap to let the computer show this phone's screen")
+        }
+    }
+
+    private fun promptMirror(title: String, text: String) {
+        val app = getApplication<Application>()
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (now - mirrorNoticeAt < 20_000) return
+        mirrorNoticeAt = now
+        runCatching {
+            val manager = app.getSystemService(android.app.NotificationManager::class.java) ?: return
+            val channel = "mirror_request"
+            manager.createNotificationChannel(
+                android.app.NotificationChannel(channel, "Mirror requests",
+                    android.app.NotificationManager.IMPORTANCE_HIGH)
+            )
+            val open = android.app.PendingIntent.getActivity(
+                app, 5,
+                android.content.Intent(app, MainActivity::class.java).addFlags(
+                    android.content.Intent.FLAG_ACTIVITY_NEW_TASK or
+                        android.content.Intent.FLAG_ACTIVITY_REORDER_TO_FRONT),
+                android.app.PendingIntent.FLAG_IMMUTABLE or android.app.PendingIntent.FLAG_UPDATE_CURRENT,
+            )
+            val notice = android.app.Notification.Builder(app, channel)
+                .setSmallIcon(R.drawable.ic_splash_logo)
+                .setContentTitle(title)
+                .setContentText(text)
+                .setContentIntent(open)
+                .setAutoCancel(true)
+                .build()
+            manager.notify(77, notice)
+        }
+    }
+
+    /** Sends the computer's own view of the control flag back to the UI. */
 
     /** The user declined screen capture: close the mirror window on the computer. */
     fun declineMirror() {

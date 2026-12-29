@@ -142,6 +142,9 @@ class MirrorService : Service() {
         when (intent?.action) {
             ACTION_START -> {
                 val source = intent.getStringExtra(EXTRA_SOURCE) ?: "screen"
+                // A start for the source that is already streaming is a no-op:
+                // the polling loop and the activity can both ask for a switch.
+                if (streaming && streamingSource == source) return START_NOT_STICKY
                 val fps = intent.getIntExtra(EXTRA_FPS, DEFAULT_FPS)
                     .coerceIn(15, 120)
                 val bitrate = intent.getIntExtra(EXTRA_BITRATE, DEFAULT_BITRATE)
@@ -197,7 +200,7 @@ class MirrorService : Service() {
                     Log.i(TAG, "camera mirror started for ${pairing.host}")
                     return START_NOT_STICKY
                 }
-                if (data == null) {
+                if (data == null && projection == null) {
                     lastError = "Screen capture was not granted"
                     stopSelf()
                     return START_NOT_STICKY
@@ -209,7 +212,7 @@ class MirrorService : Service() {
                 // system for a new one when there is none.
                 val reused = projection
                 val obtained = reused ?: getSystemService(MediaProjectionManager::class.java)
-                    ?.getMediaProjection(code, data)
+                    ?.getMediaProjection(code, data ?: Intent())
                 if (obtained == null) {
                     lastError = "Screen capture was not granted"
                     stopSelf()
@@ -420,6 +423,7 @@ private class MirrorEngine(
         const val BIT_RATE = 8_000_000
         const val FRAME_RATE = 30
         const val I_FRAME_SECONDS = 1
+        const val CAPTURE_LONG_EDGE = 1600
     }
 
     private val client = RemoteClient(pairing)
@@ -465,7 +469,7 @@ private class MirrorEngine(
         }
         projection.registerCallback(projectionCallback!!, Handler(inputThread.looper))
 
-        size = screenSize()
+        size = captureSize(screenSize())
         startEncoder(size)
         alive = true
         // Best effort: a device or an app that forbids playback capture simply
@@ -658,7 +662,13 @@ private class MirrorEngine(
         created.start()
         Log.i(TAG, "encoder $codecName mime=$mime ${target.x}x${target.y}")
 
-        val density = context.resources.displayMetrics.densityDpi
+        // Density follows the capture scale so Android lays the UI out for the
+        // smaller virtual display exactly as it would for the real screen.
+        val realDensity = context.resources.displayMetrics.densityDpi
+        val realLong = maxOf(screenSize().x, screenSize().y)
+        val density = if (realLong > target.x && realLong > target.y) {
+            (realDensity.toLong() * maxOf(target.x, target.y) / realLong).toInt().coerceAtLeast(120)
+        } else realDensity
         display = projection.createVirtualDisplay(
             "omarchy-mirror",
             target.x,
@@ -682,6 +692,23 @@ private class MirrorEngine(
         }.onFailure { Log.w(TAG, "keyframe request failed: ${it.message}") }
     }
 
+    /**
+     * Capture size for the virtual display: the phone's real screen, capped
+     * so the encoder keeps up. Encoding 1220x2712 at 60 fps made the MTK HEVC
+     * encoder drop to ~28 fps (every frame slow); 1600 px on the long edge
+     * holds the requested frame rate and the viewer scales it back up to the
+     * window size anyway. Touch coordinates are fractions of the screen, so
+     * the smaller capture does not change input mapping.
+     */
+    private fun captureSize(real: Point): Point {
+        val longEdge = maxOf(real.x, real.y)
+        if (longEdge <= CAPTURE_LONG_EDGE) return real
+        val scale = CAPTURE_LONG_EDGE.toDouble() / longEdge
+        val w = (real.x * scale).toInt() and 1.inv()
+        val h = (real.y * scale).toInt() and 1.inv()
+        return Point(maxOf(2, w), maxOf(2, h))
+    }
+
     private fun stopEncoder() {
         display?.release()
         display = null
@@ -700,7 +727,7 @@ private class MirrorEngine(
             override fun onDisplayRemoved(displayId: Int) = Unit
             override fun onDisplayChanged(displayId: Int) {
                 if (stopped) return
-                val current = screenSize()
+                val current = captureSize(screenSize())
                 if (current == size) return
                 size = current
                 synchronized(this@MirrorEngine) {

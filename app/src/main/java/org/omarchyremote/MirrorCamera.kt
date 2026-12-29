@@ -110,8 +110,13 @@ class MirrorCamera(
 
     // -- camera -------------------------------------------------------------
 
-    @SuppressLint("MissingPermission")   // the app asks for CAMERA at start
+    @SuppressLint("MissingPermission")   // checked just below as well
     private fun openCamera(useFront: Boolean): Boolean {
+        if (androidx.core.content.ContextCompat.checkSelfPermission(
+                context, android.Manifest.permission.CAMERA) !=
+            android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            return fail("camera permission not granted")
+        }
         val manager = context.getSystemService(CameraManager::class.java)
             ?: return fail("no CameraManager")
         val facing = if (useFront) CameraCharacteristics.LENS_FACING_FRONT
@@ -135,6 +140,7 @@ class MirrorCamera(
         return openWithInput(manager, id, map, useSurface = false)
     }
 
+    @SuppressLint("MissingPermission")   // openCamera() checks CAMERA first
     private fun openWithInput(
         manager: CameraManager,
         id: String,

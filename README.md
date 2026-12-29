@@ -106,6 +106,13 @@ The data comes from the computer's plugin (`GET /api/bar`, `GET /api/bar/<id>`,
 - Screen capture is capped at 1600 px on the long edge so the encoder keeps the
   requested frame rate.
 
+## Camera orientation and source switching (1.1.40)
+
+The camera header carries the sensor orientation (rotation) and mirror flag so
+the computer shows the camera picture upright. The mirror window is sized from
+the active source, so switching Camera -> Screen keeps the phone's portrait
+shape instead of a large square window.
+
 ## Mirror latency
 
 The phone-side mirror uses a bounded `MirrorFrameQueue` that never blocks the

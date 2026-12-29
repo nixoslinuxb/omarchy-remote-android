@@ -70,6 +70,8 @@ class MirrorCamera(
         private set
 
     private var front = false
+    private var sensorOrientation = 90
+    private var sensorFront = false
     private var device: CameraDevice? = null
     private var session: CameraCaptureSession? = null
     private var codec: MediaCodec? = null
@@ -132,6 +134,11 @@ class MirrorCamera(
 
         val traits = runCatching { manager.getCameraCharacteristics(id) }
             .getOrElse { return fail("characteristics: ${it.message}") }
+        // The sensor is mounted rotated; the viewer needs this to turn the
+        // picture upright (90 for the back camera on a portrait phone).
+        sensorOrientation = traits.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 90
+        sensorFront = traits.get(CameraCharacteristics.LENS_FACING) ==
+            CameraCharacteristics.LENS_FACING_FRONT
         val map = traits.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
             ?: return fail("no stream configuration map")
 
@@ -571,9 +578,11 @@ class MirrorCamera(
 
     private fun pump(sink: BufferedSink) {
         val kind = if (mime.equals(MediaFormat.MIMETYPE_VIDEO_HEVC, true)) "hevc" else "h264"
+        val rotation = ((sensorOrientation % 360) + 360) % 360
         sink.writeUtf8(
             "{\"w\":${size.width},\"h\":${size.height},\"fps\":$fps," +
-                "\"codec\":\"$kind\",\"camera\":true}\n"
+                "\"codec\":\"$kind\",\"camera\":true," +
+                "\"rotation\":$rotation,\"mirror\":${sensorFront}}\n"
         )
         sink.flush()
         while (!stopped) {

@@ -113,6 +113,13 @@ the computer shows the camera picture upright. The mirror window is sized from
 the active source, so switching Camera -> Screen keeps the phone's portrait
 shape instead of a large square window.
 
+## Mirror recovery (1.1.41)
+
+A bounded frame queue never blocks the encoder; when it waits for a keyframe and
+the hardware encoder ignores the sync-frame request, the encoder is rebuilt after
+2.5 s so the picture resumes. Every upload start discards stale frames and asks
+for an IDR.
+
 ## Mirror latency
 
 The phone-side mirror uses a bounded `MirrorFrameQueue` that never blocks the

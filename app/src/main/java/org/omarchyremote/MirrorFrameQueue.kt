@@ -28,6 +28,11 @@ class MirrorFrameQueue(private val capacity: Int = DEFAULT_CAPACITY) {
     var awaitingKeyframe: Boolean = false
         private set
 
+    /** When the queue started waiting for a keyframe (elapsedRealtime), 0 if not. */
+    @Volatile
+    var awaitingSince: Long = 0L
+        private set
+
     enum class Outcome {
         /** Queued; nothing special happened. */
         KEPT,
@@ -55,6 +60,7 @@ class MirrorFrameQueue(private val capacity: Int = DEFAULT_CAPACITY) {
             queue.clear()
             queue.offer(frame)
             awaitingKeyframe = false
+            awaitingSince = 0L
             return Outcome.KEYFRAME_ACCEPTED
         }
         if (queue.size < capacity && queue.offer(frame)) return Outcome.KEPT
@@ -64,13 +70,26 @@ class MirrorFrameQueue(private val capacity: Int = DEFAULT_CAPACITY) {
             return Outcome.KEYFRAME_ACCEPTED
         }
         awaitingKeyframe = true
+        awaitingSince = System.nanoTime() / 1_000_000
         return Outcome.REQUEST_KEYFRAME
+    }
+
+    /**
+     * Starts a fresh stream: drops everything queued (it belongs to the old
+     * decoder) and drops P-frames until the next keyframe arrives. Used when an
+     * upload starts or reconnects, so the viewer never begins mid-GOP.
+     */
+    fun expectKeyframe(now: Long = System.nanoTime() / 1_000_000) {
+        queue.clear()
+        awaitingKeyframe = true
+        awaitingSince = now
     }
 
     /** Forgets queued frames, e.g. when the encoder is rebuilt for a rotation. */
     fun reset() {
         queue.clear()
         awaitingKeyframe = false
+        awaitingSince = 0L
     }
 
     fun poll(timeoutMs: Long): EncodedFrame? = queue.poll(timeoutMs, TimeUnit.MILLISECONDS)

@@ -446,6 +446,8 @@ private class MirrorEngine(
     private var projectionCallback: MediaProjection.Callback? = null
 
     private var audio: MirrorAudio? = null
+    private var lastKeyRequestAt = 0L
+    private var keyframeWaits = 0
 
     @Volatile
     private var lastClipboard: String? = null
@@ -778,8 +780,34 @@ private class MirrorEngine(
                     // the queue and requests a fresh keyframe; frames are then
                     // dropped until it arrives, so the decoder never sees a
                     // P-frame whose references are gone.
-                    if (queue.offer(frame) == MirrorFrameQueue.Outcome.REQUEST_KEYFRAME) {
-                        requestKeyframe()
+                    val outcome = queue.offer(frame)
+                    if (outcome == MirrorFrameQueue.Outcome.KEYFRAME_ACCEPTED) {
+                        if (keyframeWaits > 0) Log.i(TAG, "stream resumed on keyframe")
+                        keyframeWaits = 0
+                    } else if (outcome == MirrorFrameQueue.Outcome.REQUEST_KEYFRAME ||
+                        queue.awaitingKeyframe) {
+                        val now = System.nanoTime() / 1_000_000
+                        if (now - lastKeyRequestAt >= 500) {
+                            lastKeyRequestAt = now
+                            requestKeyframe()
+                        }
+                        // Some hardware encoders ignore sync-frame requests
+                        // (they accepted the call and never emitted an IDR).
+                        // Waiting forever left the mirror frozen on the last
+                        // picture while input still worked, so after a few
+                        // seconds rebuild the encoder: a fresh encoder always
+                        // starts with an IDR and the stream recovers.
+                        if (queue.awaitingKeyframe && queue.awaitingSince > 0 &&
+                            now - queue.awaitingSince > 2_500) {
+                            keyframeWaits++
+                            Log.w(TAG, "no keyframe for 2.5 s; rebuilding the encoder")
+                            synchronized(this@MirrorEngine) {
+                                queue.reset()
+                                stopEncoder()
+                                runCatching { startEncoder(size) }
+                                    .onFailure { Log.w(TAG, "encoder rebuild failed", it) }
+                            }
+                        }
                     }
                 }
             } finally {
@@ -818,7 +846,10 @@ private class MirrorEngine(
         )
         sink.flush()
         // A fresh upload (new viewer, or a reconnect after a dropped link)
-        // starts on a keyframe at once instead of waiting for the periodic one.
+        // starts on a keyframe at once instead of waiting for the periodic one;
+        // anything queued before this point belongs to an earlier viewer.
+        queue.expectKeyframe()
+        lastKeyRequestAt = 0L
         requestKeyframe()
         while (!stopped) {
             val frame = queue.poll(50) ?: continue

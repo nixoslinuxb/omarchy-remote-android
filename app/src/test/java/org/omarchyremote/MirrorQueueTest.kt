@@ -58,6 +58,22 @@ class MirrorQueueTest {
     }
 
     @Test
+    fun expectKeyframeDropsUntilTheNextKeyframe() {
+        val queue = MirrorFrameQueue(capacity = 4)
+        queue.offer(frame(1))
+        queue.offer(frame(2))
+        queue.expectKeyframe(now = 100L)
+        assertTrue(queue.awaitingKeyframe)
+        assertEquals(100L, queue.awaitingSince)
+        assertNull("queued frames from the old viewer are dropped", queue.pollNow())
+        assertEquals(MirrorFrameQueue.Outcome.DROPPED, queue.offer(frame(3)))
+        assertEquals(MirrorFrameQueue.Outcome.KEYFRAME_ACCEPTED, queue.offer(frame(4, key = true)))
+        assertFalse(queue.awaitingKeyframe)
+        assertEquals(0L, queue.awaitingSince)
+        assertEquals(4, queue.pollNow()!!.data[0].toInt())
+    }
+
+    @Test
     fun configBuffersAreKeptAndResetClearsTheWait() {
         val queue = MirrorFrameQueue(capacity = 2)
         queue.offer(frame(1, config = true))

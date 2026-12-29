@@ -65,47 +65,68 @@ class MirrorInput : AccessibilityService() {
         return android.graphics.Point(metrics.widthPixels, metrics.heightPixels)
     }
 
+    /** A point inside the screen; a negative or off-screen path is refused. */
+    private fun point(nx: Float, ny: Float, size: android.graphics.Point): Pair<Float, Float> {
+        val x = (nx * size.x).coerceIn(0f, (size.x - 1).toFloat())
+        val y = (ny * size.y).coerceIn(0f, (size.y - 1).toFloat())
+        return x to y
+    }
+
+    /** Dispatches a gesture; a system refusal must not kill the input stream. */
+    private fun dispatch(send: () -> Boolean) {
+        runCatching { send() }
+    }
+
     /** A tap at a point given as a 0..1 fraction of the screen. */
     fun tap(nx: Float, ny: Float) {
         val size = screen()
-        val path = Path().apply { moveTo(nx * size.x, ny * size.y) }
+        val (x, y) = point(nx, ny, size)
+        val path = Path().apply { moveTo(x, y) }
         // A short stroke: the system only needs a press long enough to be a
         // tap, and every millisecond here is felt on the computer.
-        dispatchGesture(
-            gesture {
-                addStroke(GestureDescription.StrokeDescription(path, 0, 40))
-            },
-            null,
-            null,
-        )
+        dispatch {
+            dispatchGesture(
+                gesture {
+                    addStroke(GestureDescription.StrokeDescription(path, 0, 40))
+                },
+                null,
+                null,
+            )
+        }
     }
 
     /** Holding a finger still for the system's long-press timeout. */
     fun longpress(nx: Float, ny: Float) {
         val size = screen()
-        val path = Path().apply { moveTo(nx * size.x, ny * size.y) }
-        dispatchGesture(
-            gesture {
-                addStroke(GestureDescription.StrokeDescription(path, 0, 650))
-            },
-            null,
-            null,
-        )
+        val (x, y) = point(nx, ny, size)
+        val path = Path().apply { moveTo(x, y) }
+        dispatch {
+            dispatchGesture(
+                gesture {
+                    addStroke(GestureDescription.StrokeDescription(path, 0, 650))
+                },
+                null,
+                null,
+            )
+        }
     }
 
     /** Two taps close enough together for the foreground app to read a double tap. */
     fun doubletap(nx: Float, ny: Float) {
         val size = screen()
-        val first = Path().apply { moveTo(nx * size.x, ny * size.y) }
-        val second = Path().apply { moveTo(nx * size.x, ny * size.y) }
-        dispatchGesture(
-            gesture {
-                addStroke(GestureDescription.StrokeDescription(first, 0, 35))
-                addStroke(GestureDescription.StrokeDescription(second, 120, 35))
-            },
-            null,
-            null,
-        )
+        val (x, y) = point(nx, ny, size)
+        val first = Path().apply { moveTo(x, y) }
+        val second = Path().apply { moveTo(x, y) }
+        dispatch {
+            dispatchGesture(
+                gesture {
+                    addStroke(GestureDescription.StrokeDescription(first, 0, 35))
+                    addStroke(GestureDescription.StrokeDescription(second, 120, 35))
+                },
+                null,
+                null,
+            )
+        }
     }
 
     /**
@@ -118,44 +139,58 @@ class MirrorInput : AccessibilityService() {
      */
     fun drag(x0: Float, y0: Float, x1: Float, y1: Float, holdMs: Long) {
         val size = screen()
+        val (sx, sy) = point(x0, y0, size)
+        val (ex, ey) = point(x1, y1, size)
         val path = Path().apply {
-            moveTo(x0 * size.x, y0 * size.y)
-            lineTo(x1 * size.x, y1 * size.y)
+            moveTo(sx, sy)
+            lineTo(ex, ey)
         }
-        dispatchGesture(
-            gesture {
-                addStroke(GestureDescription.StrokeDescription(path, 0, holdMs.coerceIn(1, 5_000)))
-            },
-            null,
-            null,
-        )
+        dispatch {
+            dispatchGesture(
+                gesture {
+                    addStroke(GestureDescription.StrokeDescription(path, 0, holdMs.coerceIn(1, 5_000)))
+                },
+                null,
+                null,
+            )
+        }
     }
 
     /** A two-finger vertical swipe, the closest thing to a scroll gesture. */
     fun scroll(nx: Float, ny: Float, dy: Float) {
         val size = screen()
-        val x = nx * size.x
-        val y = ny * size.y
+        val (px, py) = point(nx, ny, size)
+        val maxY = (size.y - 1).toFloat()
+        val maxX = (size.x - 1).toFloat()
         val travel = (dy * size.y).coerceIn(-size.y * 0.4f, size.y * 0.4f)
+        // The whole stroke has to stay inside the screen: a negative path
+        // bounds makes dispatchGesture throw, which used to kill the input
+        // stream on every wheel tick near an edge.
+        val startY = py.coerceIn(travel.coerceAtLeast(0f), maxY - travel.coerceAtMost(0f))
+        val endY = (startY - travel).coerceIn(0f, maxY)
         val spread = size.x * 0.06f
+        val left = (px - spread).coerceIn(0f, maxX)
+        val right = (px + spread).coerceIn(0f, maxX)
         val first = Path().apply {
-            moveTo(x - spread, y)
-            lineTo(x - spread, y - travel)
+            moveTo(left, startY)
+            lineTo(left, endY)
         }
         val second = Path().apply {
-            moveTo(x + spread, y)
-            lineTo(x + spread, y - travel)
+            moveTo(right, startY)
+            lineTo(right, endY)
         }
         // Shorter stroke for the same travel: a scroll that lands within
         // ~110 ms feels attached to the trackpad, 180 ms feels sluggish.
-        dispatchGesture(
-            gesture {
-                addStroke(GestureDescription.StrokeDescription(first, 0, 110))
-                addStroke(GestureDescription.StrokeDescription(second, 0, 110))
-            },
-            null,
-            null,
-        )
+        dispatch {
+            dispatchGesture(
+                gesture {
+                    addStroke(GestureDescription.StrokeDescription(first, 0, 110))
+                    addStroke(GestureDescription.StrokeDescription(second, 0, 110))
+                },
+                null,
+                null,
+            )
+        }
     }
 
     /** Keys and editing actions the accessibility API can perform. */

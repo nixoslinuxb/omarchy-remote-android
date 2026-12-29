@@ -69,9 +69,11 @@ class MirrorInput : AccessibilityService() {
     fun tap(nx: Float, ny: Float) {
         val size = screen()
         val path = Path().apply { moveTo(nx * size.x, ny * size.y) }
+        // A short stroke: the system only needs a press long enough to be a
+        // tap, and every millisecond here is felt on the computer.
         dispatchGesture(
             gesture {
-                addStroke(GestureDescription.StrokeDescription(path, 0, 60))
+                addStroke(GestureDescription.StrokeDescription(path, 0, 40))
             },
             null,
             null,
@@ -98,8 +100,8 @@ class MirrorInput : AccessibilityService() {
         val second = Path().apply { moveTo(nx * size.x, ny * size.y) }
         dispatchGesture(
             gesture {
-                addStroke(GestureDescription.StrokeDescription(first, 0, 50))
-                addStroke(GestureDescription.StrokeDescription(second, 150, 50))
+                addStroke(GestureDescription.StrokeDescription(first, 0, 35))
+                addStroke(GestureDescription.StrokeDescription(second, 120, 35))
             },
             null,
             null,
@@ -144,10 +146,12 @@ class MirrorInput : AccessibilityService() {
             moveTo(x + spread, y)
             lineTo(x + spread, y - travel)
         }
+        // Shorter stroke for the same travel: a scroll that lands within
+        // ~110 ms feels attached to the trackpad, 180 ms feels sluggish.
         dispatchGesture(
             gesture {
-                addStroke(GestureDescription.StrokeDescription(first, 0, 180))
-                addStroke(GestureDescription.StrokeDescription(second, 0, 180))
+                addStroke(GestureDescription.StrokeDescription(first, 0, 110))
+                addStroke(GestureDescription.StrokeDescription(second, 0, 110))
             },
             null,
             null,

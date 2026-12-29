@@ -95,6 +95,15 @@ Pages poll only their own data while open; the list refreshes while visible.
 The data comes from the computer's plugin (`GET /api/bar`, `GET /api/bar/<id>`,
 `POST /api/bar/<id>/action`), so the plugin must be 1.4.38 or newer.
 
+## Mirror latency
+
+The phone-side mirror uses a bounded `MirrorFrameQueue` that never blocks the
+encoder; overflow drops the backlog and resumes from a requested keyframe.
+Hardware encoders advertising `FEATURE_LowLatency` are preferred and given
+operating-rate/latency hints, and the viewer's keyframe requests are honoured
+on stream start and after decoder errors. The mirror window shows an fps and
+input-to-picture latency HUD.
+
 ## Design
 
 - **App icon**: Omarchy's own square mark, taken from the installed asset

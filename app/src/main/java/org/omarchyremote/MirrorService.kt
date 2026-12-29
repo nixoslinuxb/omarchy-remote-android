@@ -19,6 +19,7 @@ import android.media.MediaFormat
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
 import android.os.Build
+import android.os.Bundle
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.IBinder
@@ -29,8 +30,6 @@ import okhttp3.Call
 import okio.BufferedSink
 import okio.BufferedSource
 import org.json.JSONObject
-import java.util.concurrent.LinkedBlockingQueue
-import java.util.concurrent.TimeUnit
 
 /**
  * The phone half of the mirror window.
@@ -424,7 +423,9 @@ private class MirrorEngine(
     }
 
     private val client = RemoteClient(pairing)
-    private val queue = LinkedBlockingQueue<ByteArray>(240)
+    // Latency-first queue: the encoder never blocks on a slow link; overflow
+    // drops queued frames and resumes from a freshly requested keyframe.
+    private val queue = MirrorFrameQueue(MirrorFrameQueue.DEFAULT_CAPACITY)
     private val inputThread = HandlerThread("mirror-input").also { it.start() }
 
     @Volatile
@@ -517,7 +518,7 @@ private class MirrorEngine(
         stopEncoder()
         uploadCall?.cancel()
         inputCall?.cancel()
-        queue.clear()
+        queue.reset()
         runCatching { inputThread.quitSafely() }
         runCatching { client.close() }
         codecThread.interrupt()
@@ -576,13 +577,26 @@ private class MirrorEngine(
     private fun pickEncoder(): Pair<MediaCodec, String> {
         val list = MediaCodecList(MediaCodecList.REGULAR_CODECS)
         for (candidate in PREFERRED) {
-            val hardware = list.codecInfos.firstOrNull { info ->
+            val encoders = list.codecInfos.filter { info ->
                 info.isEncoder && info.isHardwareAccelerated &&
                     info.supportedTypes.any { it.equals(candidate, ignoreCase = true) }
             }
+            // Prefer an encoder that advertises FEATURE_LowLatency: it uses
+            // smaller internal buffers and returns frames sooner.
+            val lowLatency = encoders.firstOrNull { info ->
+                runCatching {
+                    info.getCapabilitiesForType(candidate)
+                        .isFeatureSupported(MediaCodecInfo.CodecCapabilities.FEATURE_LowLatency)
+                }.getOrDefault(false)
+            }
+            val hardware = lowLatency ?: encoders.firstOrNull()
             if (hardware != null) {
                 val created = runCatching { MediaCodec.createByCodecName(hardware.name) }
-                if (created.isSuccess) return created.getOrThrow() to candidate
+                if (created.isSuccess) {
+                    Log.i(TAG, "encoder ${hardware.name} mime=$candidate " +
+                        (if (lowLatency != null) "low-latency" else "standard"))
+                    return created.getOrThrow() to candidate
+                }
             }
         }
         // No hardware encoder for either format: fall back to whatever the
@@ -619,14 +633,16 @@ private class MirrorEngine(
                     MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_VBR,
                 )
                 // A still screen must not stall the decoder waiting for a frame.
-                setLong(MediaFormat.KEY_REPEAT_PREVIOUS_FRAME_AFTER, 200_000)
+                setLong(MediaFormat.KEY_REPEAT_PREVIOUS_FRAME_AFTER, 100_000)
                 // Repeat SPS/PPS/VPS in front of every keyframe so a decoder that
                 // joins late, or one that lost a packet, can resynchronise.
                 setInteger(MediaFormat.KEY_PREPEND_HEADER_TO_SYNC_FRAMES, 1)
-                // Realtime priority; B-frames are disabled below when allowed,
-                // because reordering them adds frames of latency before a picture
-                // can be sent.
+                // Realtime hints: the encoder is told the rate it really has to
+                // sustain and asked for zero frames of latency, so it does not
+                // sit on a frame to fill a batch.
                 runCatching { setInteger(MediaFormat.KEY_PRIORITY, 0) }
+                runCatching { setInteger(MediaFormat.KEY_OPERATING_RATE, fps) }
+                runCatching { setInteger(MediaFormat.KEY_LATENCY, 0) }
                 if (lowLatency) runCatching { setInteger(MediaFormat.KEY_MAX_B_FRAMES, 0) }
             }
         try {
@@ -656,6 +672,16 @@ private class MirrorEngine(
         codec = created
     }
 
+    /** Asks the hardware encoder for an IDR on its next output. */
+    fun requestKeyframe() {
+        val active = codec ?: return
+        runCatching {
+            active.setParameters(Bundle().apply {
+                putInt(MediaCodec.PARAMETER_KEY_REQUEST_SYNC_FRAME, 0)
+            })
+        }.onFailure { Log.w(TAG, "keyframe request failed: ${it.message}") }
+    }
+
     private fun stopEncoder() {
         display?.release()
         display = null
@@ -680,7 +706,7 @@ private class MirrorEngine(
                 synchronized(this@MirrorEngine) {
                     // Everything queued is for the old geometry; a decoder that
                     // got half of it would desynchronise.
-                    queue.clear()
+                    queue.reset()
                     stopEncoder()
                     runCatching { startEncoder(current) }
                     // A new stream carries the new size in its header line.
@@ -715,15 +741,18 @@ private class MirrorEngine(
                     buffer.limit(info.offset + info.size)
                     val chunk = ByteArray(info.size)
                     buffer.get(chunk)
-                    // Blocking put, never offer: dropping an encoded frame is
-                    // not a dropped picture, it is a broken reference chain.
-                    // H.265 frames predict from earlier ones, so a single loss
-                    // makes every later frame undecodable and the mirror freezes
-                    // on the last good image. Waiting here slows the encoder
-                    // (the hardware encoder simply reuses its buffers) and the
-                    // stream stays valid.
-                    while (!stopped) {
-                        if (queue.offer(chunk, 200, TimeUnit.MILLISECONDS)) break
+                    val flags = info.flags
+                    val frame = EncodedFrame(
+                        data = chunk,
+                        isKeyframe = flags and MediaCodec.BUFFER_FLAG_KEY_FRAME != 0,
+                        isConfig = flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG != 0,
+                    )
+                    // Never block the encoder on a slow link. Overflow clears
+                    // the queue and requests a fresh keyframe; frames are then
+                    // dropped until it arrives, so the decoder never sees a
+                    // P-frame whose references are gone.
+                    if (queue.offer(frame) == MirrorFrameQueue.Outcome.REQUEST_KEYFRAME) {
+                        requestKeyframe()
                     }
                 }
             } finally {
@@ -742,7 +771,10 @@ private class MirrorEngine(
             result.onFailure { Log.w(TAG, "upload ended: ${it.message}", it) }
             if (result.isFailure && !stopped) {
                 // A dropped Wi-Fi link must not end the session: pause, then
-                // reconnect and keep capturing.
+                // reconnect and keep capturing. The new stream starts on a
+                // fresh keyframe.
+                queue.reset()
+                requestKeyframe()
                 Thread.sleep(1_500)
             }
         }
@@ -758,22 +790,19 @@ private class MirrorEngine(
             "{\"w\":${current.x},\"h\":${current.y},\"fps\":$fps,\"codec\":\"$kind\"}\n"
         )
         sink.flush()
-        // Coalesce what is ready and flush in larger pieces. One flush per
-        // access unit meant a TLS record and a syscall for every small NAL, and
-        // the upload then fell behind the encoder, which is how frames started
-        // being dropped in the first place. A ~50 ms window keeps latency low
-        // while letting several buffers share one record.
+        // A fresh upload (new viewer, or a reconnect after a dropped link)
+        // starts on a keyframe at once instead of waiting for the periodic one.
+        requestKeyframe()
         while (!stopped) {
-            val chunk = queue.poll(50, TimeUnit.MILLISECONDS) ?: continue
-            sink.write(chunk)
-            // ~32 KiB per flush is about 16 ms at the mirror's bitrate: one
-            // TLS record still carries several frames, without adding a full
-            // 64 KiB window of latency.
-            var budget = 32 * 1024 - chunk.size
+            val frame = queue.poll(50) ?: continue
+            sink.write(frame.data)
+            // ~16 KiB per flush: one TLS record can still carry several small
+            // NALs, without adding a 64 KiB window of latency to every frame.
+            var budget = 16 * 1024 - frame.data.size
             while (budget > 0) {
-                val next = queue.poll() ?: break
-                sink.write(next)
-                budget -= next.size
+                val next = queue.pollNow() ?: break
+                sink.write(next.data)
+                budget -= next.data.size
             }
             sink.flush()
         }
@@ -805,6 +834,13 @@ private class MirrorEngine(
             // mirroring.
             if (type == "screen") {
                 ScreenPower.set(event.optBoolean("on", true))
+                continue
+            }
+            // The viewer asks for a keyframe when its decoder lost references
+            // or when it just opened the stream; this is a display control on
+            // the encoder, so it works even in view-only mirroring.
+            if (type == "keyframe") {
+                requestKeyframe()
                 continue
             }
             val injector = MirrorInput.instance

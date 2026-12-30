@@ -6,6 +6,8 @@ phone becomes a remote for whatever is playing there.
 
 Android 16 (API 36) only, written in Kotlin with Jetpack Compose.
 
+**Türkçe:** [README.tr.md](README.tr.md)
+
 ## Tests
 
 ```bash

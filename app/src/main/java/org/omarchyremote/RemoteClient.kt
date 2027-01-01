@@ -220,6 +220,8 @@ data class RemoteSnapshot(
     val notifications: List<PhoneNotification> = emptyList(),
     val notificationsMuted: Boolean = false,
     val disconnected: Boolean = false,
+    /** The computer opted in to OBS control (omarchy-remote obs on). */
+    val obsEnabled: Boolean = false,
     /** The computer opened its mirror window and wants this screen. */
     val mirrorRequested: Boolean = false,
     val mirrorSource: String = "screen",
@@ -442,6 +444,7 @@ class RemoteClient(private val pairing: Pairing) {
             notifications = notifications,
             notificationsMuted = root.optBoolean("notificationsMuted", false),
             disconnected = root.optBoolean("disconnected", false),
+            obsEnabled = root.optBoolean("obsEnabled", false),
             mirrorRequested = root.optJSONObject("mirror")?.optBoolean("requested", false) ?: false,
             mirrorSource = root.optJSONObject("mirror")?.optString("source", "screen") ?: "screen",
             mirrorFps = root.optJSONObject("mirror")?.optInt("fps", 0) ?: 0,

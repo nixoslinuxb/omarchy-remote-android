@@ -184,14 +184,18 @@ fun RemoteScreen(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
-                GlassIconButton(
-                    icon = "live",
-                    contentDescription = "OBS Studio control",
-                    onClick = onOpenObs,
-                    size = 40.dp,
-                    iconSize = 17.dp,
-                )
-                Spacer(Modifier.width(6.dp))
+                // Hidden entirely unless the computer opted in to OBS control;
+                // people who do not use OBS never see an OBS button.
+                if (state.obsEnabled) {
+                    GlassIconButton(
+                        icon = "live",
+                        contentDescription = "OBS Studio control",
+                        onClick = onOpenObs,
+                        size = 40.dp,
+                        iconSize = 17.dp,
+                    )
+                    Spacer(Modifier.width(6.dp))
+                }
                 GlassIconButton(
                     icon = "unpair",
                     contentDescription = "Disconnect and unpair",

@@ -110,6 +110,8 @@ data class RemoteUiState(
     val presentation: PresentationState = PresentationState(),
     /** Recent notifications from the computer. */
     val desktopNotifications: List<DesktopNotification> = emptyList(),
+    /** The computer opted in to OBS control; false hides the OBS entry. */
+    val obsEnabled: Boolean = false,
     /** What this phone may do on the computer; missing keys mean allowed (older plugin). */
     val permissions: Map<String, Boolean> = emptyMap(),
 ) {
@@ -377,6 +379,7 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
                     deviceId = snapshot.deviceId,
                     presentation = snapshot.presentation,
                     desktopNotifications = snapshot.desktopNotifications,
+                    obsEnabled = snapshot.obsEnabled,
                     permissions = snapshot.permissions,
                 )
             }

@@ -102,7 +102,24 @@ fun ObsScreen(
         onAction(payload) { fresh ->
             pending = null
             val obs = fresh?.optJSONObject("obs")
-            if (obs != null) data = fresh
+            if (fresh != null && obs != null) {
+                // The action reply may omit the permission/configured flags
+                // (older computers); keep the ones from the last load.
+                val merged = JSONObject()
+                val previous = data
+                if (previous != null) {
+                    val iterator = previous.keys()
+                    while (iterator.hasNext()) {
+                        val key = iterator.next()
+                        merged.put(key, previous.opt(key))
+                    }
+                }
+                for (key in fresh.keys()) merged.put(key, fresh.opt(key))
+                if (!fresh.has("permission") && data?.has("permission") == true) {
+                    merged.put("permission", data!!.optBoolean("permission", false))
+                }
+                data = merged
+            }
         }
     }
 

@@ -114,6 +114,13 @@ private fun App(
     var showTerminal by remember { mutableStateOf(false) }
     var showPresent by remember { mutableStateOf(false) }
     var showBar by remember { mutableStateOf(false) }
+    // Debug builds can open a page directly (adb am start ... --es open obs)
+    // for screenshots and UI checks; release builds always start on the remote.
+    val debugPage = if ((context.applicationInfo.flags and
+            android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
+        activity?.intent?.getStringExtra("open") ?: ""
+    } else ""
+    var showObs by remember { mutableStateOf(debugPage == "obs") }
     // The live player video opened full screen (media page only).
     var showFullscreen by rememberSaveable { mutableStateOf(false) }
     // Game second screen: opens by itself when a game starts; a manual close
@@ -438,13 +445,14 @@ private fun App(
         gameDismissed = false
     }
     val gameVisible = state.gameActive && !gameDismissed &&
-        !showTerminal && !showShortcuts && !showMouse && !showFullscreen && !showPresent && !showBar
+        !showTerminal && !showShortcuts && !showMouse && !showFullscreen && !showPresent && !showBar &&
+        !showObs
 
     // While the media page (or its fullscreen player) is visible and something
     // is playing, the computer streams the player's window here. Leaving those
     // screens or backgrounding the app ends the stream.
     val hasPlayer = state.player != null
-    val mediaVisible = !showTerminal && !showShortcuts && !showMouse && !showPresent && !showBar && !gameVisible
+    val mediaVisible = !showTerminal && !showShortcuts && !showMouse && !showPresent && !showBar && !showObs && !gameVisible
     LifecycleResumeEffect(hasPlayer && mediaVisible) {
         if (hasPlayer && mediaVisible) viewModel.startLive() else viewModel.stopLive()
         onPauseOrDispose { viewModel.stopLive() }
@@ -460,6 +468,7 @@ private fun App(
             onVolumeSet = { viewModel.volume("set", it) },
             onSaveClip = { viewModel.saveGameClip() },
             onScreenshot = { viewModel.takeScreenshot() },
+            onOpenObs = { showObs = true },
             onClose = { gameDismissed = true },
         )
         return
@@ -471,6 +480,15 @@ private fun App(
             state = state,
             onPresent = { action, value -> viewModel.present(action, value) },
             onClose = { showPresent = false },
+        )
+        return
+    }
+
+    if (showObs) {
+        ObsScreen(
+            load = { onLoaded -> viewModel.loadObs(onLoaded) },
+            onAction = { payload, done -> viewModel.obsAction(payload, done) },
+            onClose = { showObs = false },
         )
         return
     }
@@ -631,6 +649,7 @@ private fun App(
         onOpenFilesAccess = { PhoneFiles.openSettings(context) },
         onOpenPresent = { showPresent = true },
         onOpenBar = { showBar = true },
+        onOpenObs = { showObs = true },
         onDismissDesktopNotification = { id -> viewModel.dismissDesktopNotification(id) },
         onScreenshot = { viewModel.takeScreenshot() },
     )

@@ -5,6 +5,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -64,6 +65,7 @@ fun GameScreen(
     onVolumeSet: (Int) -> Unit,
     onSaveClip: () -> Unit,
     onScreenshot: () -> Unit,
+    onOpenObs: () -> Unit,
     onClose: () -> Unit,
 ) {
     val stats = state.gameStats
@@ -103,6 +105,18 @@ fun GameScreen(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
+                }
+                val obs = stats?.obs
+                if (obs != null && (obs.streaming || obs.recording)) {
+                    ObsGameChip(
+                        streaming = obs.streaming,
+                        streamDuration = obs.streamDuration,
+                        recording = obs.recording,
+                        recordPaused = obs.recordPaused,
+                        recordDuration = obs.recordDuration,
+                        onClick = onOpenObs,
+                    )
+                    Spacer(Modifier.width(6.dp))
                 }
                 GlassIconButton(
                     icon = "close",
@@ -534,3 +548,46 @@ private fun formatTemp(celsius: Float): String = "${celsius.roundToInt()}°C"
 
 private fun formatGb(gb: Float): String =
     if (gb >= 100f) "%.0f".format(gb) else "%.1f".format(gb)
+
+/** A tap target on the second screen header: LIVE/REC with elapsed time. */
+@Composable
+private fun ObsGameChip(
+    streaming: Boolean,
+    streamDuration: Long,
+    recording: Boolean,
+    recordPaused: Boolean,
+    recordDuration: Long,
+    onClick: () -> Unit,
+) {
+    val accent = if (streaming) Color(0xFFFF4D4D) else Color(0xFFFF5A5A)
+    val label = when {
+        streaming && recording -> "LIVE ${formatObsDuration(streamDuration)} · REC"
+        streaming -> "LIVE ${formatObsDuration(streamDuration)}"
+        recordPaused -> "REC paused"
+        else -> "REC ${formatObsDuration(recordDuration)}"
+    }
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .clip(RoundedCornerShape(14.dp))
+            .background(accent.copy(alpha = 0.18f))
+            .border(1.dp, accent.copy(alpha = 0.55f), RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+    ) {
+        Box(
+            Modifier
+                .size(7.dp)
+                .background(accent, RoundedCornerShape(4.dp))
+        )
+        Spacer(Modifier.width(6.dp))
+        Text(
+            label,
+            color = accent,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.Bold,
+            letterSpacing = 0.6.sp,
+            maxLines = 1,
+        )
+    }
+}

@@ -117,6 +117,7 @@ fun RemoteScreen(
     onOpenFilesAccess: () -> Unit = {},
     onOpenPresent: () -> Unit = {},
     onOpenBar: () -> Unit = {},
+    onOpenObs: () -> Unit = {},
     onDismissDesktopNotification: (String) -> Unit = {},
     onScreenshot: () -> Unit = {},
 ) {
@@ -183,6 +184,14 @@ fun RemoteScreen(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
+                GlassIconButton(
+                    icon = "live",
+                    contentDescription = "OBS Studio control",
+                    onClick = onOpenObs,
+                    size = 40.dp,
+                    iconSize = 17.dp,
+                )
+                Spacer(Modifier.width(6.dp))
                 GlassIconButton(
                     icon = "unpair",
                     contentDescription = "Disconnect and unpair",

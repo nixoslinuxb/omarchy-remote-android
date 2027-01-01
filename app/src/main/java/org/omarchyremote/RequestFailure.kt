@@ -56,6 +56,8 @@ object RequestFailure {
                 "Forgetting Bluetooth devices from the phone is disabled. On the computer run: omarchy-remote perms <phone> allow bluetooth_forget"
             "apps_launch" ->
                 "Launching apps from the phone is disabled. On the computer run: omarchy-remote perms <phone> allow apps_launch"
+            "obs_control" ->
+                "OBS control is disabled for this phone. On the computer run: omarchy-remote perms <phone> allow obs_control"
             else -> raw
         }
     }

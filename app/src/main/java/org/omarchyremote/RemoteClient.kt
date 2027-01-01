@@ -266,6 +266,15 @@ data class RemoteSnapshot(
 )
 
 /** One sample of the computer's health, shown on the game second screen. */
+/** OBS live state shown as a LIVE/REC chip on the game second screen. */
+data class ObsStatus(
+    val streaming: Boolean = false,
+    val streamDuration: Long = 0,
+    val recording: Boolean = false,
+    val recordPaused: Boolean = false,
+    val recordDuration: Long = 0,
+)
+
 data class GameStats(
     val gameActive: Boolean = false,
     val gameTitle: String = "",
@@ -288,6 +297,8 @@ data class GameStats(
     val clipSeconds: Int = 30,
     /** Recent samples (about 90 s) for the FPS / temperature graph. */
     val history: List<GameSample> = emptyList(),
+    /** OBS streaming/recording state, when this phone may control OBS. */
+    val obs: ObsStatus? = null,
 )
 
 /** Any failure that should send the user back to pairing. */
@@ -457,6 +468,28 @@ class RemoteClient(private val pairing: Pairing) {
             desktopNotifications = desktopNotifications,
             permissions = permissions,
         )
+    }
+
+    /** OBS Studio live state and permissions (obs-websocket v5 on the computer). */
+    fun obsState(): JSONObject = JSONObject(get("/api/obs"))
+
+    /** Runs one OBS action; the reply carries {ok, error, obs} even on 409/502. */
+    fun obsAction(payload: JSONObject): JSONObject {
+        val request = Request.Builder()
+            .url(pairing.baseUrl + "/api/obs/action")
+            .header("X-Token", pairing.token)
+            .post(payload.toString().toRequestBody(JSON))
+            .build()
+        execute(request).use { response ->
+            if (response.code == 401) throw PairingExpiredException("Pairing expired")
+            val body = response.body.string()
+            val parsed = runCatching { JSONObject(body) }.getOrNull() ?: JSONObject()
+            if (!parsed.has("ok")) parsed.put("ok", response.isSuccessful)
+            if (!response.isSuccessful && parsed.optString("error", "").isBlank()) {
+                parsed.put("error", "HTTP ${response.code}")
+            }
+            return parsed
+        }
     }
 
     /** Lock the computer or drive presentation mode. */
@@ -682,6 +715,15 @@ class RemoteClient(private val pairing: Pairing) {
             fpsReady = root.optBoolean("fpsReady", false),
             clipReady = root.optBoolean("clipReady", false),
             clipSeconds = root.optInt("clipSeconds", 30),
+            obs = root.optJSONObject("obs")?.takeIf { it.optBoolean("available", false) }?.let {
+                ObsStatus(
+                    streaming = it.optBoolean("streaming", false),
+                    streamDuration = it.optLong("streamDuration", 0),
+                    recording = it.optBoolean("recording", false),
+                    recordPaused = it.optBoolean("recordPaused", false),
+                    recordDuration = it.optLong("recordDuration", 0),
+                )
+            },
             history = run {
                 val list = ArrayList<GameSample>()
                 root.optJSONArray("history")?.let { array ->

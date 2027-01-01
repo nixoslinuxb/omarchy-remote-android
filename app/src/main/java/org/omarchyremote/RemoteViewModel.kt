@@ -1570,6 +1570,34 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     /** The computer's bar widgets for the phone's Bar page. */
+    /** OBS Studio state for the OBS page (polled while the page is open). */
+    fun loadObs(onDone: (JSONObject?) -> Unit) {
+        val active = client ?: return
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) { runCatching { active.obsState() } }
+            onDone(result.getOrNull())
+        }
+    }
+
+    /** Runs one OBS action; a refusal is shown as a notice and the fresh state returned. */
+    fun obsAction(payload: JSONObject, onDone: (JSONObject?) -> Unit = {}) {
+        val active = client ?: return
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) { runCatching { active.obsAction(payload) } }
+            result.onFailure { error ->
+                val message = RequestFailure.friendlyMessage(error.message ?: "Could not do that")
+                showNotice(message, longer = message.contains("omarchy-remote perms"))
+            }
+            val reply = result.getOrNull()
+            val error = reply?.optString("error", "").orEmpty()
+            if (error.isNotBlank()) {
+                val message = RequestFailure.friendlyMessage(error)
+                showNotice(message, longer = message.contains("omarchy-remote perms"))
+            }
+            onDone(reply)
+        }
+    }
+
     fun loadBar(onDone: (List<BarItem>) -> Unit = {}) {
         val active = client ?: return
         viewModelScope.launch {

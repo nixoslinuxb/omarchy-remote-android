@@ -420,7 +420,44 @@ fun ObsScreen(
                             .glassPanel(RoundedCornerShape(26.dp))
                             .padding(horizontal = 14.dp, vertical = 14.dp),
                     ) {
-                        SectionTitle("SOURCES · ${state.optString("scene", "")}")
+                        val captures = state.optJSONArray("captures") ?: JSONArray()
+                        val capture = captures.optJSONObject(0)
+                        val cursorOn = capture?.optBoolean("cursor", true) ?: true
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            SectionTitle("SOURCES · ${state.optString("scene", "")}")
+                            Spacer(Modifier.weight(1f))
+                            if (capture != null) {
+                                GlassIconButton(
+                                    icon = "mouse",
+                                    contentDescription = if (cursorOn) "Hide cursor in capture" else "Show cursor in capture",
+                                    onClick = {
+                                        send(JSONObject().put("action", "capture_cursor").put("on", !cursorOn))
+                                    },
+                                    enabled = allowed && pending == null,
+                                    size = 36.dp,
+                                    iconSize = 16.dp,
+                                    emphasised = cursorOn,
+                                    tint = if (cursorOn) OBS_ACCENT else OmarchyMuted,
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                GlassIconButton(
+                                    icon = "scan",
+                                    contentDescription = "Choose whole desktop or a single window to capture",
+                                    onClick = { send(JSONObject().put("action", "pick_source")) },
+                                    enabled = allowed && pending == null,
+                                    size = 36.dp,
+                                    iconSize = 16.dp,
+                                )
+                            }
+                        }
+                        if (capture != null) {
+                            Text(
+                                "Capture: whole desktop or one window. Tap the picker to change it — the system picker opens on the computer.",
+                                color = OmarchyMuted,
+                                fontSize = 10.sp,
+                                lineHeight = 14.sp,
+                            )
+                        }
                         for (i in 0 until sources.length()) {
                             val source = sources.optJSONObject(i) ?: continue
                             val name = source.optString("name", "")

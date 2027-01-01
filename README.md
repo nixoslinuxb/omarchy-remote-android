@@ -124,8 +124,11 @@ for confirmation first; the plugin refuses an unconfirmed stop), pause
 recording, virtual camera, replay buffer save/start, studio mode with
 program/preview scenes and transition trigger, scene switching (long-press
 selects the preview scene in studio mode), source visibility in the current
-program scene, audio mute and volume sliders, scene transition and duration,
-and OBS FPS/CPU/skipped-frame stats. The page polls `/api/obs` while open and
+program scene (the eye toggles visibility), the screen capture's cursor
+toggle and a picker button, audio mute and volume sliders, scene transition and
+duration, and OBS FPS/CPU/skipped-frame stats. The source picker (whole
+desktop, one window, or a region) opens on the computer's screen because it is
+OBS's PipeWire portal chooser, not an OBS window. The page polls `/api/obs` while open and
 sends actions to `/api/obs/action`; the plugin needs `omarchy-remote obs on`
 and the per-phone `obs_control` permission (off by default). While a game is
 running, the second screen header shows a LIVE/REC chip with elapsed time that

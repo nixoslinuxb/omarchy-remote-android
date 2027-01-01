@@ -430,24 +430,32 @@ fun ObsScreen(
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
                                 BarIconTile(
-                                    icon = if (visible) "eye" else "eye-off",
+                                    icon = if (visible) "monitor" else "eye-off",
                                     tint = if (visible) OBS_ACCENT else OmarchyMuted,
                                     size = 38.dp,
                                     iconSize = 17.dp,
                                 )
                                 Spacer(Modifier.width(10.dp))
-                                Text(
-                                    name,
-                                    color = if (visible) OmarchyForeground else OmarchyMuted,
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f),
-                                )
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        name,
+                                        color = if (visible) OmarchyForeground else OmarchyMuted,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        if (visible) "Shown in program" else "Hidden — tap the eye to show",
+                                        color = if (visible) OmarchyMuted else OmarchyUrgent,
+                                        fontSize = 10.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
                                 Spacer(Modifier.width(8.dp))
                                 GlassIconButton(
-                                    icon = if (visible) "check" else "close",
+                                    icon = if (visible) "eye" else "eye-off",
                                     contentDescription = if (visible) "Hide $name" else "Show $name",
                                     onClick = {
                                         send(JSONObject().put("action", "source_visible")
@@ -455,8 +463,9 @@ fun ObsScreen(
                                     },
                                     enabled = allowed && pending == null,
                                     size = 38.dp,
-                                    iconSize = 15.dp,
+                                    iconSize = 17.dp,
                                     emphasised = visible,
+                                    tint = if (visible) OBS_ACCENT else OmarchyMuted,
                                 )
                             }
                         }

@@ -20,3 +20,5 @@ keystore/
 # OS noise
 .DS_Store
 *~
+
+tools/uhid/omarchy-uhid.dex

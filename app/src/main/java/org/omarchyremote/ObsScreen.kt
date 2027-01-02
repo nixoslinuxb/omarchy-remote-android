@@ -464,24 +464,10 @@ fun ObsScreen(
                     ) {
                         val captures = state.optJSONArray("captures") ?: JSONArray()
                         val capture = captures.optJSONObject(0)
-                        val cursorOn = capture?.optBoolean("cursor", true) ?: true
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             SectionTitle("SOURCES · ${state.optString("scene", "")}")
                             Spacer(Modifier.weight(1f))
                             if (capture != null) {
-                                GlassIconButton(
-                                    icon = "mouse",
-                                    contentDescription = if (cursorOn) "Hide cursor in capture" else "Show cursor in capture",
-                                    onClick = {
-                                        send(JSONObject().put("action", "capture_cursor").put("on", !cursorOn))
-                                    },
-                                    enabled = allowed && pending == null,
-                                    size = 36.dp,
-                                    iconSize = 16.dp,
-                                    emphasised = cursorOn,
-                                    tint = if (cursorOn) OBS_ACCENT else OmarchyMuted,
-                                )
-                                Spacer(Modifier.width(6.dp))
                                 GlassIconButton(
                                     icon = "scan",
                                     contentDescription = "Choose whole desktop or a single window to capture",

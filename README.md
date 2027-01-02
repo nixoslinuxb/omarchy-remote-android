@@ -124,8 +124,8 @@ for confirmation first; the plugin refuses an unconfirmed stop), pause
 recording, virtual camera, replay buffer save/start, studio mode with
 program/preview scenes and transition trigger, scene switching (long-press
 selects the preview scene in studio mode), source visibility in the current
-program scene (the eye toggles visibility), the screen capture's cursor
-toggle and a picker button, audio mute and volume sliders, scene transition and
+program scene (the eye toggles visibility) and a picker button, audio mute and
+volume sliders, scene transition and
 duration, and OBS FPS/CPU/skipped-frame stats. The picker button opens OBS's
 portal source chooser **on the phone**: a native liquid-glass panel lists the
 computer's screens, open windows and workspaces from `/api/obs` (`picker`), and

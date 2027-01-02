@@ -126,9 +126,13 @@ program/preview scenes and transition trigger, scene switching (long-press
 selects the preview scene in studio mode), source visibility in the current
 program scene (the eye toggles visibility), the screen capture's cursor
 toggle and a picker button, audio mute and volume sliders, scene transition and
-duration, and OBS FPS/CPU/skipped-frame stats. The source picker (whole
-desktop, one window, or a region) opens on the computer's screen because it is
-OBS's PipeWire portal chooser, not an OBS window. The page polls `/api/obs` while open and
+duration, and OBS FPS/CPU/skipped-frame stats. The picker button opens OBS's
+portal source chooser **on the phone**: a native liquid-glass panel lists the
+computer's screens, open windows and workspaces from `/api/obs` (`picker`), and
+tapping one sends `picker_choose` so the chosen screen or window becomes the
+capture source. **Region on computer** hands that one request to the computer's
+GTK picker (the portal's region selector cannot run on the phone); if no phone
+answers, the computer picker opens automatically. The page polls `/api/obs` while open and
 sends actions to `/api/obs/action`; the plugin needs `omarchy-remote obs on`
 and the per-phone `obs_control` permission (off by default). While a game is
 running, the second screen header shows a LIVE/REC chip with elapsed time that

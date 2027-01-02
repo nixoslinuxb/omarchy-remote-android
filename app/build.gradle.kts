@@ -70,8 +70,8 @@ android {
         applicationId = "org.omarchyremote"
         minSdk = 36
         targetSdk = 36
-        versionCode = 47
-        versionName = "1.1.43"
+        versionCode = 48
+        versionName = "1.1.44"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 

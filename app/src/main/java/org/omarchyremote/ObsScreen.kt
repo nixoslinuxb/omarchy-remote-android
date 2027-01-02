@@ -3,6 +3,7 @@ package org.omarchyremote
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -14,6 +15,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
@@ -80,8 +82,21 @@ fun ObsScreen(
     var pending by remember { mutableStateOf<JSONObject?>(null) }
     // "stream" or "record": which output the confirmation dialog is for.
     var confirmStop by remember { mutableStateOf<String?>(null) }
+    // The picker request was sent; the phone-side source picker is opening.
+    var openingPicker by remember { mutableStateOf(false) }
+    val pickerId = data?.optJSONObject("picker")?.optString("id", "").orEmpty()
 
     BackHandler { onClose() }
+
+    LaunchedEffect(pickerId) {
+        if (pickerId.isNotEmpty()) openingPicker = false
+    }
+    LaunchedEffect(openingPicker) {
+        if (openingPicker) {
+            delay(9000)
+            openingPicker = false
+        }
+    }
 
     LaunchedEffect(Unit) {
         while (true) {
@@ -126,6 +141,16 @@ fun ObsScreen(
     val obs = data?.optJSONObject("obs")
     val allowed = data?.optBoolean("permission", false) ?: false
     val available = obs?.optBoolean("available", false) ?: false
+
+    fun choosePicker(choice: String) {
+        val offer = data?.optJSONObject("picker") ?: return
+        send(
+            JSONObject()
+                .put("action", "picker_choose")
+                .put("id", offer.optString("id", ""))
+                .put("choice", choice)
+        )
+    }
 
     Box(Modifier.fillMaxSize()) {
         LiquidBackdrop()
@@ -460,7 +485,10 @@ fun ObsScreen(
                                 GlassIconButton(
                                     icon = "scan",
                                     contentDescription = "Choose whole desktop or a single window to capture",
-                                    onClick = { send(JSONObject().put("action", "pick_source")) },
+                                    onClick = {
+                                        openingPicker = true
+                                        send(JSONObject().put("action", "pick_source"))
+                                    },
                                     enabled = allowed && pending == null,
                                     size = 36.dp,
                                     iconSize = 16.dp,
@@ -469,10 +497,18 @@ fun ObsScreen(
                         }
                         if (capture != null) {
                             Text(
-                                "Capture: whole desktop or one window. Tap the picker to change it — the system picker opens on the computer.",
+                                "Capture: whole desktop or one window. Tap the picker to choose it here on the phone; region selection opens on the computer.",
                                 color = OmarchyMuted,
                                 fontSize = 10.sp,
                                 lineHeight = 14.sp,
+                            )
+                        }
+                        if (openingPicker) {
+                            Text(
+                                "Opening the source picker…",
+                                color = OBS_ACCENT,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Medium,
                             )
                         }
                         for (i in 0 until sources.length()) {
@@ -644,6 +680,16 @@ fun ObsScreen(
                     )
                 }
             }
+        }
+
+        // The portal's source picker, answered here on the phone.
+        val offer = data?.optJSONObject("picker")
+        if (offer != null && allowed) {
+            ObsPickerSheet(
+                offer = offer,
+                enabled = pending == null,
+                onChoose = { choice -> choosePicker(choice) },
+            )
         }
     }
 
@@ -858,6 +904,190 @@ private fun ObsAudioRow(
                 disabledActiveTrackColor = OmarchyMuted.copy(alpha = 0.3f),
             ),
             modifier = Modifier.fillMaxWidth().height(28.dp),
+        )
+    }
+}
+
+/** The portal's source picker drawn on the phone: screens, windows, or the computer. */
+@Composable
+private fun ObsPickerSheet(
+    offer: JSONObject,
+    enabled: Boolean,
+    onChoose: (String) -> Unit,
+) {
+    val outputs = offer.optJSONArray("outputs") ?: JSONArray()
+    val windows = offer.optJSONArray("windows") ?: JSONArray()
+    val workspaces = offer.optJSONArray("workspaces") ?: JSONArray()
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.72f))
+            .pointerInput(Unit) { detectTapGestures { } }
+            .windowInsetsPadding(WindowInsets.safeDrawing)
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        contentAlignment = Alignment.BottomCenter,
+    ) {
+        Column(
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(28.dp))
+                .background(Color(0xFF18211F))
+                .glassPanel(RoundedCornerShape(28.dp))
+                .padding(horizontal = 14.dp, vertical = 14.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                BarIconTile(icon = "scan", tint = OBS_ACCENT, size = 40.dp, iconSize = 18.dp)
+                Spacer(Modifier.width(10.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        text = "CHOOSE WHAT TO CAPTURE",
+                        color = OmarchyMuted,
+                        fontSize = 10.sp,
+                        letterSpacing = 1.2.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        text = "OBS asked for a source",
+                        color = OmarchyForeground,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                    )
+                }
+            }
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 360.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (outputs.length() > 0) {
+                    SectionTitle("SCREENS · WHOLE DESKTOP")
+                    for (i in 0 until outputs.length()) {
+                        val output = outputs.optJSONObject(i) ?: continue
+                        val name = output.optString("name", "")
+                        if (name.isBlank()) continue
+                        val w = output.optInt("w", 0)
+                        val h = output.optInt("h", 0)
+                        ObsPickerRow(
+                            icon = "monitor",
+                            title = name,
+                            subtitle = if (w > 0 && h > 0) "Whole desktop · ${w}×${h}" else "Whole desktop",
+                            enabled = enabled,
+                            onClick = { onChoose("screen:$name") },
+                        )
+                    }
+                }
+                if (windows.length() > 0) {
+                    SectionTitle("WINDOWS · SINGLE WINDOW")
+                    for (i in 0 until windows.length()) {
+                        val window = windows.optJSONObject(i) ?: continue
+                        val handle = window.optLong("handle", 0)
+                        if (handle <= 0) continue
+                        val cls = window.optString("class", "")
+                        val title = window.optString("title", "").ifBlank { cls.ifBlank { "Window" } }
+                        ObsPickerRow(
+                            icon = "screen",
+                            title = title,
+                            subtitle = if (cls.isNotBlank() && cls != title) cls else "Single window",
+                            enabled = enabled,
+                            onClick = { onChoose("window:$handle") },
+                        )
+                    }
+                }
+                if (workspaces.length() > 0) {
+                    SectionTitle("WORKSPACES")
+                    for (i in 0 until workspaces.length()) {
+                        val workspace = workspaces.optJSONObject(i) ?: continue
+                        val id = workspace.optLong("id", 0)
+                        if (id <= 0) continue
+                        val name = workspace.optString("name", "").ifBlank { "Workspace $id" }
+                        ObsPickerRow(
+                            icon = "grid",
+                            title = name,
+                            subtitle = "Single workspace",
+                            enabled = enabled,
+                            onClick = { onChoose("workspace-id:$id") },
+                        )
+                    }
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ObsPickerButton("Region on computer", enabled, Modifier.weight(1f)) { onChoose("computer") }
+                ObsPickerButton("Cancel", enabled, Modifier.weight(1f)) { onChoose("cancel") }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ObsPickerRow(
+    icon: String,
+    title: String,
+    subtitle: String,
+    enabled: Boolean,
+    onClick: () -> Unit,
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(18.dp))
+            .background(Color.White.copy(alpha = 0.05f))
+            .border(1.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(18.dp))
+            .pointerInput(title, enabled) {
+                detectTapGestures(onTap = { if (enabled) onClick() })
+            }
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+    ) {
+        AssetIcon(icon, OBS_ACCENT, Modifier.size(16.dp))
+        Spacer(Modifier.width(10.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                title,
+                color = if (enabled) OmarchyForeground else OmarchyMuted,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                subtitle,
+                color = OmarchyMuted,
+                fontSize = 10.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Spacer(Modifier.width(8.dp))
+        AssetIcon("chevron-right", OmarchyMuted, Modifier.size(14.dp))
+    }
+}
+
+@Composable
+private fun ObsPickerButton(
+    label: String,
+    enabled: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier
+            .clip(RoundedCornerShape(16.dp))
+            .background(Color.White.copy(alpha = 0.07f))
+            .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(16.dp))
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 11.dp),
+    ) {
+        Text(
+            label,
+            color = if (enabled) OmarchyForeground else OmarchyMuted,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
         )
     }
 }

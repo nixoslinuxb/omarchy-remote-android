@@ -1,6 +1,12 @@
 package org.omarchyremote
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -93,7 +99,10 @@ fun ObsScreen(
     }
     LaunchedEffect(openingPicker) {
         if (openingPicker) {
-            delay(9000)
+            // OBS restarts to reopen its capture; the picker offer usually
+            // arrives within a few seconds. Give up waiting after a while so
+            // the page never stays covered if the computer does not answer.
+            delay(20000)
             openingPicker = false
         }
     }
@@ -219,7 +228,7 @@ fun ObsScreen(
                     }
                     return@Column
                 }
-                if (!available) {
+                if (!available && !openingPicker) {
                     BarNoticeCard(
                         icon = "live",
                         title = "OBS is not reachable",
@@ -235,7 +244,12 @@ fun ObsScreen(
                         body = "On the computer run: omarchy-remote perms <phone> allow obs_control",
                     )
                 }
-                if (!available) return@Column
+                if (!available) {
+                    if (openingPicker) {
+                        BarLoadingCard()
+                    }
+                    return@Column
+                }
 
                 val state = obs!!
                 val streaming = state.optBoolean("streaming", false)
@@ -489,14 +503,6 @@ fun ObsScreen(
                                 lineHeight = 14.sp,
                             )
                         }
-                        if (openingPicker) {
-                            Text(
-                                "Opening the source picker…",
-                                color = OBS_ACCENT,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Medium,
-                            )
-                        }
                         for (i in 0 until sources.length()) {
                             val source = sources.optJSONObject(i) ?: continue
                             val name = source.optString("name", "")
@@ -670,7 +676,9 @@ fun ObsScreen(
 
         // The portal's source picker, answered here on the phone.
         val offer = data?.optJSONObject("picker")
-        if (offer != null && allowed) {
+        if (openingPicker && offer == null) {
+            ObsPickerLoading()
+        } else if (offer != null && allowed) {
             ObsPickerSheet(
                 offer = offer,
                 enabled = pending == null,
@@ -698,6 +706,63 @@ fun ObsScreen(
             },
             onDismiss = { confirmStop = null },
         )
+    }
+}
+
+/** Shown between tapping the picker and the source panel arriving. */
+@Composable
+private fun ObsPickerLoading() {
+    val transition = rememberInfiniteTransition(label = "obs-picker-loading")
+    val pulse by transition.animateFloat(
+        initialValue = 0.35f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(750, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+        label = "pulse",
+    )
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.72f))
+            .pointerInput(Unit) { detectTapGestures { } }
+            .windowInsetsPadding(WindowInsets.safeDrawing)
+            .padding(horizontal = 28.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(28.dp))
+                .background(Color(0xFF18211F))
+                .glassPanel(RoundedCornerShape(28.dp))
+                .padding(horizontal = 22.dp, vertical = 26.dp),
+        ) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(64.dp)
+                    .clip(RoundedCornerShape(22.dp))
+                    .background(OBS_ACCENT.copy(alpha = 0.18f + 0.12f * pulse))
+                    .border(1.dp, OBS_ACCENT.copy(alpha = 0.45f + 0.35f * pulse), RoundedCornerShape(22.dp)),
+            ) {
+                AssetIcon("scan", OBS_ACCENT.copy(alpha = 0.55f + 0.45f * pulse), Modifier.size(28.dp))
+            }
+            Text(
+                "Preparing the source picker…",
+                color = OmarchyForeground,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            )
+            Text(
+                "Restarting OBS capture. The picker opens here in a moment.",
+                color = OmarchyMuted,
+                fontSize = 12.sp,
+                lineHeight = 17.sp,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            )
+        }
     }
 }
 

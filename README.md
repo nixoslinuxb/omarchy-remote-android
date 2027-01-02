@@ -132,7 +132,9 @@ computer's screens, open windows and workspaces from `/api/obs` (`picker`), and
 tapping one sends `picker_choose` so the chosen screen or window becomes the
 capture source. **Region on computer** hands that one request to the computer's
 GTK picker (the portal's region selector cannot run on the phone); if no phone
-answers, the computer picker opens automatically. The page polls `/api/obs` while open and
+answers, the computer picker opens automatically. While OBS restarts its capture,
+a **Preparing the source picker…** loading card covers the page instead of
+flashing "OBS is not reachable". The page polls `/api/obs` while open and
 sends actions to `/api/obs/action`; the plugin needs `omarchy-remote obs on`
 and the per-phone `obs_control` permission (off by default). While a game is
 running, the second screen header shows a LIVE/REC chip with elapsed time that
